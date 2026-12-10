@@ -23,7 +23,7 @@ function harness(options = {}) {
     }
     return nodes.get(selector);
   };
-  const modules = ['fix', 'saves', 'dlc', 'lua', 'hypervisor', 'files', 'utilities', 'partners'];
+  const modules = ['fix', 'saves', 'dlc', 'lua', 'hypervisor', 'files', 'utilities', 'partners', 'optiscaler'];
   const nav = [...modules, 'home', 'settings'].map(name => { const e = node(`nav-${name}`); e.dataset.view = name; return e; });
   const tiles = modules.map(name => { const e = node(`tile-${name}`); e.dataset.openView = name; return e; });
   const toggles = modules.map(name => { const e = node(`toggle-${name}`); e.dataset.moduleToggle = name; return e; });
@@ -128,6 +128,15 @@ test('Partners can be hidden from both navigation and home without affecting oth
   assert(h.node('nav-partners').classList.contains('module-hidden'));
   assert(h.node('tile-partners').classList.contains('module-hidden'));
   assert.equal(h.node('[data-view-panel].active').dataset.viewPanel,'home');
+  assert(!h.node('nav-lua').classList.contains('module-hidden'));
+});
+
+test('OptiScaler can be hidden from navigation and home without affecting other modules', () => {
+  const h = harness({ view: 'optiscaler' });
+  h.setModuleVisible('optiscaler', false);
+  assert(h.node('nav-optiscaler').classList.contains('module-hidden'));
+  assert(h.node('tile-optiscaler').classList.contains('module-hidden'));
+  assert.equal(h.node('[data-view-panel].active').dataset.viewPanel, 'home');
   assert(!h.node('nav-lua').classList.contains('module-hidden'));
 });
 
