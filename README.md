@@ -6,11 +6,11 @@
 
 ### Your gaming laboratory.
 
-Eight workspaces for Steam tools, save backups, game components and launch management.<br/>
+Nine workspaces for Steam & multi-launcher tools, OptiScaler management, save backups, game components and launch management.<br/>
 Built for Windows. Powered by Rust and Tauri.
 
 <p>
-  <img alt="Version 5.6.8" src="https://img.shields.io/badge/version-5.6.8-63f5c2?style=flat-square&labelColor=10141d" />
+  <img alt="Version 6.0.0" src="https://img.shields.io/badge/version-6.0.0-63f5c2?style=flat-square&labelColor=10141d" />
   <img alt="Windows 10 and 11, x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20%C2%B7%20x64-82d9ff?style=flat-square&labelColor=10141d" />
   <img alt="Rust and Tauri 2" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-a987ff?style=flat-square&labelColor=10141d" />
   <img alt="Project code: GPL-3.0-only" src="https://img.shields.io/badge/project%20code-GPL--3.0--only-63f5c2?style=flat-square&labelColor=10141d" />
@@ -38,9 +38,9 @@ Scan a game folder, configure its components, back up progress and prepare its l
 | :--- | :--- | :--- |
 | Scan game directories, Steam libraries and common save locations. | Manage supported fixes, DLC configurations, manifests and launch options. | Follow operations in the log and use the backup or restore features provided by each module. |
 
-**Jump to:** [Modules](#eight-modules-one-workspace) · [Screenshots](#a-closer-look) · [What's new](#new-in-566) · [Get started](#get-started) · [Source](#source-and-licensing)
+**Jump to:** [Modules](#nine-modules-one-workspace) · [Screenshots](#a-closer-look) · [What's new](#new-in-600) · [Get started](#get-started) · [Source](#source-and-licensing)
 
-## Eight modules. One workspace.
+## Nine modules. One workspace.
 
 | Module | What you can do |
 | :--- | :--- |
@@ -52,6 +52,7 @@ Scan a game folder, configure its components, back up progress and prepare its l
 | **06 · Cracks & Downloads** | Browse the community catalog, download archives and extract selected contents into a game directory with backups of replaced files. |
 | **07 · Utilities** | Access companion tools and their guides from a dedicated toolbox. |
 | **08 · Partners** | Discover partner communities and projects, with descriptions and direct links. The catalog refreshes without an app update. |
+| **09 · OptiScaler** | Discover games across Steam, Epic Games, GOG, Xbox, EA, Ubisoft and Rockstar, install Stable/Nightly OptiScaler builds, configure Frame Generation and manage MFG Unlocker plugins. |
 
 <details>
 <summary><strong>Explore the modules in more detail</strong></summary>
@@ -146,6 +147,15 @@ Explore partner communities, including **XERO NATION**, through compact cards wi
 
 The separate **Social Hub** brings the developer and community Telegram and Discord links together in one window, with Author and Community labels.
 
+### 09 · OptiScaler
+
+Manage **OptiScaler** installations, Proxy DLLs, Frame Generation settings and ASI plugins across your entire PC game library.
+
+- **Multi-launcher discovery:** automatically scans **Steam**, **Epic Games**, **GOG Galaxy**, **Xbox / Game Pass**, **EA App**, **Ubisoft Connect**, **Rockstar Games** and custom folders, grouped cleanly by launcher and filtered to games with detected **DLSS / FSR / XeSS** or an existing OptiScaler installation.
+- **Stable & Nightly GitHub releases:** compact version selector with automatic 15-minute refresh, fast 8-stream parallel downloads with live progress/cancel, and clean manifest-backed uninstall with `.cgs-optiscaler-backup` restoration.
+- **Proxy DLL & automatic `OptiScaler.ini` sync:** switch between `dxgi.dll` and `winmm.dll`, configure DLSS spoofing, overlay hotkey, FPS counter and **Frame Generation** (`FG`, `FG Input`, `FG Output`, `FG Nvgx`) with instant auto-save.
+- **Plugins & Streamline:** deploys the bundled `OptiPatcher.asi` (`LoadAsiPlugins=true`), downloads and caches `optiscaler\streamline\` once on demand, and includes a built-in **MFG Unlocker** version picker with update highlighting.
+
 </details>
 
 ## A closer look
@@ -187,7 +197,13 @@ Choose Graphite, Glass, Minimal, Neon, Midnight, Obsidian, Forest, Plum, Warm, A
 
 Choose **English or Russian on first launch**; your choice is remembered. Change it anytime in Settings.
 
-And yes, **Gena** can keep you company in the sidebar — now with a festive hat. Enable or disable **New Year decorations** in **Settings → Appearance**: falling snow, a glowing garland, pine branches and hanging ornaments follow your selected theme. Motion preferences are respected.
+And yes, **Gena** can keep you company in the sidebar — now with a festive hat. Enable or disable **New Year decorations** in **Settings → Appearance**: multi-layer 60 FPS crystalline snowfall with gentle cursor breeze, a full-width glowing fairy-light garland, northern aurora glow, glossy hanging ornaments and twinkling stars that adapt to every theme. Motion preferences are respected.
+
+## New in 6.0.0
+
+- **New Module 09 · OptiScaler:** full OptiScaler manager with grouped multi-launcher game discovery (**Steam**, **Epic Games**, **GOG Galaxy**, **Xbox / Game Pass**, **EA App**, **Ubisoft Connect**, **Rockstar Games**), automatic DLSS / FSR / XeSS detection, Stable & Nightly GitHub release picker, fast parallel downloads, `dxgi.dll` / `winmm.dll` proxy management and clean backup-backed uninstall.
+- **Frame Generation & MFG Unlocker manager:** live auto-saving `OptiScaler.ini` configuration (`FG`, `FG Input`, `FG Output`, `FG Nvgx`), built-in `OptiPatcher.asi`, one-time cached `optiscaler\streamline\` deployment, and a dedicated **MFG Unlocker** release selector with automatic update highlighting.
+- **Redesigned New Year theme & animations:** smooth 60 FPS multi-layer crystalline snowfall with cursor breeze and stardust sparkles, a full-width animated top garland, frosted season badge, northern aurora and glossy swaying ornaments on the Home hero.
 
 ## New in 5.6.8
 
@@ -279,16 +295,15 @@ Bundled DLLs, executables and external tools retain their respective licenses. T
 
 ## Credits
 
-1. **OpenSteamTool** — [GitHub](https://github.com/OpenSteam001/OpenSteamTool). DLL loader for CrocLua. The provenance of the specific bundled builds has not been independently verified.
-2. **CloudRedirect** — [GitHub](https://github.com/crghofficial/cloudredirect). Powers the Local Cloud feature.
-3. **Millennium** — [GitHub](https://github.com/SteamClientHomebrew/Millennium). Framework for Steam client plugins and themes.
+1. **OpenSteamTool — OpenSteam001** — [GitHub](https://github.com/OpenSteam001/OpenSteamTool). DLL loader for CrocLua. The provenance of the specific bundled builds has not been independently verified.
+2. **CloudRedirect — Selectively11 / crghofficial** — [GitHub](https://github.com/crghofficial/cloudredirect). Powers the Local Cloud feature.
+3. **Millennium — SteamClientHomebrew** — [GitHub](https://github.com/SteamClientHomebrew/Millennium). Framework for Steam client plugins and themes.
 4. **SmokeAPI — acidicoala** — [GitHub](https://github.com/acidicoala/SmokeAPI). DLC unlocking component.
 5. **CreamAPI** — [Project thread on CS.RIN.RU](https://cs.rin.ru/forum/viewtopic.php?t=70576). Alternative DLC unlocking component.
-6. **Ryuu Manifests** — [Website](https://generator.ryuu.lol/). Manifest retrieval service.
+6. **Ryuu’s Manifests** — [Website](https://generator.ryuu.lol/). Manifest retrieval service.
 7. **HubCap** — [Website](https://hubcapmanifest.com/). Manifest retrieval service.
-8. **FreeTP** — [Website](https://freetp.org/). Online-Fix.
-9. **Eclipse-HV** — [Website](https://github.com/Sparki1337/eclipse-studio). Hypervisor.
-10. **Nemirtingas** — [Website](https://cs.rin.ru/forum/viewtopic.php?f=29&t=105551&hilit=Nemirtingas). Hypervisor.
+8. **OptiScaler** — [GitHub](https://github.com/optiscaler/OptiScaler). Upscaler & Frame Generation middleware managed by Module 09.
+9. **MFG-Unlocker — dashdogy** — [GitHub](https://github.com/dashdogy/MFG-Unlocker). Optional ASI Frame Generation plugin for OptiScaler.
 
 ## Feedback & community
 
