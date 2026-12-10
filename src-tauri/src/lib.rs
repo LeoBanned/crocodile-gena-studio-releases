@@ -27,6 +27,7 @@ mod millennium;
 mod models;
 mod native_dialog;
 mod native_drop;
+mod optiscaler;
 mod ryuu;
 mod saves;
 mod smaki;
@@ -354,6 +355,18 @@ pub fn run() {
             vbs::vbs_restart,
             files::files_catalog,
             partners::partners_catalog,
+            optiscaler::optiscaler_releases,
+            optiscaler::optiscaler_inspect,
+            optiscaler::optiscaler_scan_launchers,
+            optiscaler::optiscaler_scan_badges,
+            optiscaler::optiscaler_install,
+            optiscaler::optiscaler_cancel_install,
+            optiscaler::optiscaler_save_config,
+            optiscaler::optiscaler_uninstall,
+            optiscaler::optiscaler_mfg_releases,
+            optiscaler::optiscaler_install_mfg_unlocker,
+            optiscaler::optiscaler_uninstall_mfg_unlocker,
+            optiscaler::optiscaler_pick_archive,
             files::files_download,
             files::files_cancel_download,
             files::files_reveal,
