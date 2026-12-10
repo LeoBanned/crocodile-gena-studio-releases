@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="./module-05-theme.css" />
   <link rel="stylesheet" href="./local-cloud.css" />
   <link rel="stylesheet" href="./partners.css" />
+  <link rel="stylesheet" href="./optiscaler.css" />
   <link rel="stylesheet" href="./social-hub.css" />
   <link rel="stylesheet" href="./onboarding.css" />
   <link rel="stylesheet" href="./holiday.css" />
@@ -28,7 +29,7 @@
       <div class="titlebar-brand" data-tauri-drag-region>
         <div class="mini-mark" data-tauri-drag-region><img src="./app-icon.png" alt="" data-tauri-drag-region /></div>
         <span data-tauri-drag-region>Crocodile Gena Studio</span>
-        <span class="titlebar-version" data-tauri-drag-region>5.6.8</span>
+        <span class="titlebar-version" data-tauri-drag-region>6.0.0</span>
       </div>
       <div class="window-actions">
         <button class="window-button" id="window-minimize" aria-label="Свернуть">
@@ -90,6 +91,10 @@
           <svg viewBox="0 0 24 24"><path d="m3 10 4-5 5 2 5-2 4 5-4 8-5 3-5-3zM7 5l5 5 5-5M3 10l6 2 3-2 3 2 6-2M9 12l3 4 3-4M12 16v5"/></svg>
           <span>Партнёры</span>
         </button>
+        <button class="nav-item" data-view="optiscaler">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 13l3-3 2.5 2.5L17 8"/><path d="M14 8h3v3"/></svg>
+          <span>OptiScaler</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 13.5l1.2 1-.2 2.1-1.5.7-.8 1.4.2 1.7-2 1-1.3-1-1.6.3-1 1.3H9.8l-.7-1.5-1.5-.8-1.7.2-1-2 1-1.3-.3-1.6-1.3-1V9.8l1.5-.7.8-1.5-.2-1.7 2-1 1.3 1 1.6-.3 1-1.3h2.2l.7 1.5 1.5.8 1.7-.2 1 2-1 1.3.3 1.6 1.3 1v1.2z"/></svg>
           <span>Настройки</span>
@@ -124,7 +129,7 @@
         <div class="home-hero premium-panel">
           <div class="home-glow"></div>
           <div class="hero-copy">
-            <span class="hero-kicker">CROCODILE GENA STUDIO 5.6.8</span>
+            <span class="hero-kicker">CROCODILE GENA STUDIO 6.0.0</span>
             <h2>Ваша игровая<br/><span>лаборатория.</span></h2>
             <p>Единое пространство для настройки игр, управления сетевыми компонентами и будущих инструментов.</p>
           </div>
@@ -139,6 +144,7 @@
           <article class="metric-card module-card" data-open-view="files"><span class="metric-icon blue"><svg viewBox="0 0 24 24"><path d="M4 7h6l2 2h8v10H4z"/><path d="M4 7V5h6l2 2"/></svg></span><div><small>Модуль 06</small><strong>Кряки</strong><p>Актуальные кряки с билдом, паролем и загрузкой</p></div></article>
           <article class="metric-card module-card" data-open-view="utilities"><span class="metric-icon mint"><svg viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 1-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.4 2.4-3-3z"/><path d="m15.5 15.5 4.5 4.5"/></svg></span><div><small>Модуль 07</small><strong>Утилиты</strong><p>Полезные программы и сетевые инструменты</p></div></article>
           <article class="metric-card module-card" data-open-view="partners"><span class="metric-icon violet"><svg viewBox="0 0 24 24"><path d="m3 10 4-5 5 2 5-2 4 5-4 8-5 3-5-3zM7 5l5 5 5-5M9 12l3 4 3-4"/></svg></span><div><small>Модуль 08</small><strong>Партнёры</strong><p>Сообщества и проекты, с которыми мы сотрудничаем</p></div></article>
+          <article class="metric-card module-card" data-open-view="optiscaler"><span class="metric-icon blue"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 13l3-3 2.5 2.5L17 8"/><path d="M14 8h3v3"/></svg></span><div><small>Модуль 09</small><strong>OptiScaler</strong><p>Выбор версии, Proxy DLL и настройка апскейлеров для игр</p></div></article>
         </div>
       </section>
 
@@ -150,6 +156,309 @@
         <label class="partners-search" id="partners-search-wrap" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="partners-search" type="search" autocomplete="off" /></label>
         <div id="partners-content" aria-busy="false"></div>
         <div class="partners-colophon"><span>CURATED BY CROCODILE GENA STUDIO</span><span id="partners-count"></span></div>
+      </section>
+
+      <section class="view" id="view-optiscaler" data-view-panel="optiscaler">
+        <div class="saves-layout">
+          <section class="premium-panel saves-hero">
+            <div>
+              <span class="hero-kicker">MODULE 09</span>
+              <h2>OptiScaler</h2>
+              <p>Установка стабильных и Nightly версий OptiScaler, выбор Proxy DLL и простая настройка апскейлеров для любой игры.</p>
+            </div>
+            <button type="button" class="opti-action-btn" id="opti-library-scan">
+              <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5L17 17"/></svg>
+              <span>Сканировать игры</span>
+            </button>
+          </section>
+
+          <section class="premium-panel dlc-library-panel" id="opti-library-panel">
+            <div class="dlc-panel-heading">
+              <div>
+                <span class="coming-label">БИБЛИОТЕКА ИГР</span>
+                <h3>Выберите игру</h3>
+                <p id="opti-library-status">Нажмите «Сканировать игры», чтобы найти игры из Steam, Epic Games, GOG, Xbox, EA и Ubisoft, или укажите папку вручную ниже.</p>
+              </div>
+              <span class="dlc-config-chip" id="opti-library-count">0</span>
+            </div>
+            <div class="dlc-library-tools">
+              <input id="opti-library-search" placeholder="Поиск установленной игры…" type="search" />
+              <button type="button" class="opti-action-btn" id="opti-library-folder">
+                <svg viewBox="0 0 20 20"><path d="M3 6h5l2 2h7v8H3z"/></svg>
+                <span>Добавить библиотеку</span>
+              </button>
+            </div>
+            <div class="dlc-library-empty" id="opti-library-empty">
+              <span>⚡</span>
+              <h3>Ваша библиотека игр</h3>
+            </div>
+            <div class="opti-launcher-groups hidden" id="opti-game-list"></div>
+          </section>
+
+          <details class="dlc-manual-panel" id="opti-manual-panel" open>
+            <summary>Выбрать папку игры или EXE вручную</summary>
+            <section class="premium-panel path-panel">
+              <div class="section-heading">
+                <span class="step-index">01</span>
+                <div>
+                  <h3>Укажите папку игры или EXE</h3>
+                  <p>Поддерживаются игры вне Steam — движок сам найдёт нужный исполняемый файл (включая Unreal Engine Win64).</p>
+                </div>
+              </div>
+              <div class="drop-zone" id="opti-drop-zone">
+                <span class="folder-illustration"><svg viewBox="0 0 48 48"><path d="M6 13a4 4 0 014-4h10l4 5h14a4 4 0 014 4v18a4 4 0 01-4 4H10a4 4 0 01-4-4z"/><path d="M8 20h32"/></svg></span>
+                <div class="path-copy"><strong>Перетащите папку игры или архив сюда</strong><span>или выберите папку через системный проводник</span></div>
+                <button type="button" class="secondary-button" id="opti-browse-button"><svg viewBox="0 0 20 20"><path d="M3 6h5l2 2h7v8H3z"/></svg>Выбрать</button>
+              </div>
+              <div class="path-entry">
+                <svg viewBox="0 0 20 20"><path d="M3 6h5l2 2h7v8H3z"/></svg>
+                <input id="opti-path" type="text" autocomplete="off" spellcheck="false" placeholder="C:\Games\Название игры" />
+                <button type="button" class="scan-button" id="opti-scan-button"><span>Открыть</span><svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5"/><path d="M13 13l4 4"/></svg></button>
+              </div>
+            </section>
+          </details>
+
+          <div id="opti-workspace" class="hidden">
+            <div class="dlc-detail-toolbar">
+              <button type="button" class="opti-action-btn" id="opti-back">← <span>К списку игр</span></button>
+            </div>
+
+            <section class="premium-panel game-panel">
+              <div class="game-summary" style="grid-column:1/-1">
+                <div class="game-title-row">
+                  <div>
+                    <span class="coming-label" id="opti-state-chip">НЕ УСТАНОВЛЕН</span>
+                    <h2 id="opti-game-title">Название игры</h2>
+                  </div>
+                  <button type="button" class="icon-button" id="opti-rescan-button" title="Повторить сканирование">
+                    <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
+                  </button>
+                </div>
+                <div class="metadata-grid">
+                  <div><small>ДВИЖОК</small><strong id="opti-engine-value">—</strong></div>
+                  <div><small>НАЙДЕНО EXE</small><strong id="opti-exe-count">0</strong></div>
+                </div>
+                <div class="opti-upscaler-tags" id="opti-upscaler-tags"></div>
+              </div>
+            </section>
+
+            <div class="opti-detail-grid">
+              <section class="premium-panel opti-card">
+                <div class="opti-card-head">
+                  <div>
+                    <span class="coming-label">ШАГ 01 · ВЕРСИЯ И DLL</span>
+                    <h3>Сборка OptiScaler</h3>
+                    <p>Для работы плагина MFG Unlocker рекомендуется скачивать Nightly / Тестовую версию OptiScaler.</p>
+                  </div>
+                </div>
+
+                <div class="opti-segment" role="group" aria-label="Канал релизов OptiScaler">
+                  <button type="button" data-opti-channel="stable" class="active" aria-pressed="true">Стабильные</button>
+                  <button type="button" data-opti-channel="nightly" aria-pressed="false">Nightly / Тестовые</button>
+                </div>
+
+                <div class="opti-field">
+                  <label for="opti-release-trigger">Версия OptiScaler</label>
+                  <div class="opti-select-row">
+                    <div class="opti-dropdown" id="opti-release-dropdown">
+                      <button type="button" class="opti-dropdown-trigger" id="opti-release-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Версия OptiScaler">
+                        <span id="opti-release-label">Загрузка…</span>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                      </button>
+                      <div class="opti-dropdown-menu hidden" id="opti-release-menu" role="listbox" aria-label="Версия OptiScaler"></div>
+                    </div>
+                    <button type="button" class="opti-icon-btn" id="opti-release-refresh" title="Обновить список релизов">
+                      <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
+                    </button>
+                  </div>
+                  <p class="opti-note" id="opti-release-status"></p>
+                </div>
+
+                <div class="opti-field">
+                  <label for="opti-exe-select">Исполняемый файл игры</label>
+                  <select id="opti-exe-select" aria-label="Исполняемый файл игры"></select>
+                  <small>OptiScaler ставится в папку выбранного EXE (для Unreal Engine — обычно Binaries\Win64).</small>
+                </div>
+
+                <div class="opti-field">
+                  <span class="opti-field-label">Имя Proxy DLL</span>
+                  <div class="opti-proxy-grid" id="opti-proxy-grid" role="group" aria-label="Имя Proxy DLL"></div>
+                  <div class="dlc-destination">
+                    <span>📁</span>
+                    <div>
+                      <strong>Итоговый путь установки</strong>
+                      <code id="opti-proxy-destination">—</code>
+                    </div>
+                  </div>
+                  <p class="opti-note" id="opti-proxy-note"></p>
+                </div>
+              </section>
+
+              <section class="premium-panel opti-card">
+                <div class="opti-card-head">
+                  <div>
+                    <span class="coming-label">ШАГ 02 · КОНФИГУРАЦИЯ</span>
+                    <h3>Настройки OptiScaler.ini</h3>
+                    <p>Изменения применяются автоматически без переустановки.</p>
+                  </div>
+                  <span class="opti-autosave-badge" id="opti-autosave-badge" role="status" aria-live="polite">Сохранено</span>
+                </div>
+
+                <div class="opti-two-col">
+                  <div class="opti-field">
+                    <label for="opti-upscaler">Апскейлер</label>
+                    <select id="opti-upscaler" disabled>
+                      <option value="auto">Авто</option>
+                    </select>
+                  </div>
+
+                  <div class="opti-field">
+                    <label for="opti-spoofing">Подмена DLSS</label>
+                    <select id="opti-spoofing">
+                      <option value="auto">Авто</option>
+                      <option value="true">Включена</option>
+                      <option value="false">Выключена</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="opti-fg-box">
+                  <div class="opti-fg-head">
+                    <span class="coming-label">FRAME GENERATION (FG)</span>
+                  </div>
+                  <div class="opti-fg-summary">
+                    <p><strong>Рекомендуемые связки:</strong></p>
+                    <ul class="opti-fg-methods">
+                      <li><code>FG Input: DLSS-G</code> → <code>FG Output: XeFG</code> — для работы мультигенерации.</li>
+                      <li><code>FG Input: NvngxFG</code> → <code>FG Nvgx: MFGUnlocker</code> — самый лучший метод для работы плагина генерации кадров.</li>
+                      <li><code>FG Input: Upscaler</code> → <code>FG Output: DLSS-G</code> → <code>FG Nvgx: MFGUnlocker</code> — когда в игре нет генерации кадров.</li>
+                    </ul>
+                  </div>
+                  <div class="opti-two-col">
+                    <div class="opti-field">
+                      <label for="opti-fg-enabled">FG</label>
+                      <select id="opti-fg-enabled">
+                        <option value="auto">Авто</option>
+                        <option value="true">Включено</option>
+                        <option value="false">Выключено</option>
+                      </select>
+                    </div>
+                    <div class="opti-field">
+                      <label for="opti-fg-input">FG Input</label>
+                      <select id="opti-fg-input">
+                        <option value="auto">Авто</option>
+                        <option value="nofg">Выкл</option>
+                        <option value="dlssg">DLSS-G</option>
+                        <option value="nvngxfg">NvngxFG</option>
+                        <option value="upscaler">Upscaler</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="opti-two-col">
+                    <div class="opti-field">
+                      <label for="opti-fg-output">FG Output</label>
+                      <select id="opti-fg-output">
+                        <option value="auto">Авто</option>
+                        <option value="nofg">Выкл</option>
+                        <option value="xefg">XeFG</option>
+                        <option value="dlssg">DLSS-G</option>
+                      </select>
+                    </div>
+                    <div class="opti-field">
+                      <label for="opti-fg-nvgx">FG Nvgx</label>
+                      <select id="opti-fg-nvgx" disabled>
+                        <option value="auto">Авто</option>
+                        <option value="MFGUnlocker">MFGUnlocker</option>
+                      </select>
+                      <small id="opti-fg-nvgx-hint">Доступно после установки FG-плагинов.</small>
+                    </div>
+                  </div>
+                  <div class="opti-plugin-panel" id="opti-mfg-panel">
+                    <div class="opti-plugin-head">
+                      <div class="opti-plugin-title">
+                        <strong>Плагин MFG Unlocker</strong>
+                        <span class="opti-update-pill hidden" id="opti-mfg-update-pill"></span>
+                      </div>
+                      <small id="opti-mfg-status">Ставит <code>MFGUnlocker.asi</code> в <code>optiscaler\plugins</code> и включает <code>LoadAsiPlugins=true</code>.</small>
+                    </div>
+                    <div class="opti-select-row">
+                      <div class="opti-dropdown" id="opti-mfg-dropdown">
+                        <button type="button" class="opti-dropdown-trigger" id="opti-mfg-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Версия MFG Unlocker">
+                          <span id="opti-mfg-label">Загрузка…</span>
+                          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                        </button>
+                        <div class="opti-dropdown-menu hidden" id="opti-mfg-menu" role="listbox" aria-label="Версия MFG Unlocker"></div>
+                      </div>
+                      <button type="button" class="opti-icon-btn" id="opti-mfg-refresh" title="Проверить обновления MFG Unlocker">
+                        <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
+                      </button>
+                    </div>
+                    <div class="opti-mfg-actions">
+                      <button type="button" class="secondary-button" id="opti-mfg-btn">Установить плагин</button>
+                      <button type="button" class="secondary-button opti-btn-danger hidden" id="opti-mfg-remove-btn">Удалить плагин</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="opti-field">
+                  <label for="opti-shortcut">Клавиша меню в игре</label>
+                  <select id="opti-shortcut">
+                    <option value="0x2D">Insert</option>
+                    <option value="0x24">Home</option>
+                    <option value="0x23">End</option>
+                    <option value="0x7A">F11</option>
+                  </select>
+                </div>
+
+                <div class="opti-switches">
+                  <label class="opti-switch-row">
+                    <span><strong>Меню оверлея в игре</strong><small>Открывается по выбранной клавише во время игры</small></span>
+                    <span class="switch"><input type="checkbox" id="opti-overlay-menu" checked /><i></i></span>
+                  </label>
+                  <label class="opti-switch-row">
+                    <span><strong>Оверлей FPS</strong><small>Показывать счётчик кадров поверх игры</small></span>
+                    <span class="switch"><input type="checkbox" id="opti-show-fps" /><i></i></span>
+                  </label>
+                </div>
+
+                <details class="opti-ini-details">
+                  <summary>Редактор OptiScaler.ini (для продвинутых)</summary>
+                  <textarea id="opti-raw-ini" class="opti-ini-editor" spellcheck="false"></textarea>
+                  <div class="opti-ini-actions">
+                    <button type="button" class="secondary-button" id="opti-save-raw-btn">Сохранить текст .ini</button>
+                  </div>
+                </details>
+              </section>
+            </div>
+
+            <section class="action-dock premium-panel opti-action-dock" id="opti-action-dock">
+              <div class="opti-dock-row">
+                <div class="opti-dock-left">
+                  <div class="opti-dock-copy">
+                    <span class="action-ready"><i></i>ГОТОВО К УСТАНОВКЕ</span>
+                    <p>Заменяемые файлы сохраняются в <code>.cgs-optiscaler-backup</code> и возвращаются при удалении.</p>
+                  </div>
+                  <div class="opti-progress hidden" id="opti-progress-wrap">
+                    <div class="opti-progress-head">
+                      <strong id="opti-progress-text">Подготовка…</strong>
+                      <span id="opti-progress-meta"></span>
+                    </div>
+                    <progress id="opti-progress-bar" max="100" value="0"></progress>
+                  </div>
+                </div>
+                <div class="action-buttons">
+                  <button type="button" class="uninstall-button hidden" id="opti-cancel-btn">Отменить</button>
+                  <button type="button" class="uninstall-button hidden" id="opti-uninstall-btn">Удалить и восстановить</button>
+                  <button type="button" class="install-button" id="opti-install-btn">
+                    <span>Установить OptiScaler</span>
+                    <svg viewBox="0 0 20 20"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="opti-log-box" id="opti-log-box" aria-live="polite"></div>
+            </section>
+          </div>
+        </div>
       </section>
 
       <section class="view" id="view-fix" data-view-panel="fix">
@@ -861,7 +1170,7 @@
 
       </section>
 
-          <section class="premium-panel settings-card"><span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>О программе</h2><div class="about-row"><span>Версия</span><b>5.6.8</b></div><div class="about-row"><span>Назначение</span><b>Игровые инструменты</b></div><div class="about-row"><span>Активные модули</span><b>Online Fix · Сохранения · DLC · CrocLua · Гипервизор · Кряки · Утилиты · Партнёры</b></div></section>
+          <section class="premium-panel settings-card"><span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>О программе</h2><div class="about-row"><span>Версия</span><b>6.0.0</b></div><div class="about-row"><span>Назначение</span><b>Игровые инструменты</b></div><div class="about-row"><span>Активные модули</span><b>Online Fix · Сохранения · DLC · CrocLua · Гипервизор · Кряки · Утилиты · Партнёры · OptiScaler</b></div></section>
           </div>
           <div class="settings-column">
           <section class="premium-panel settings-card module-visibility-card">
@@ -878,6 +1187,7 @@
               <label><span>06 · Кряки</span><span class="switch"><input type="checkbox" data-module-toggle="files" checked /><i></i></span></label>
               <label><span>07 · Утилиты</span><span class="switch"><input type="checkbox" data-module-toggle="utilities" checked /><i></i></span></label>
               <label><span>08 · Партнёры</span><span class="switch"><input type="checkbox" data-module-toggle="partners" checked /><i></i></span></label>
+              <label><span>09 · OptiScaler</span><span class="switch"><input type="checkbox" data-module-toggle="optiscaler" checked /><i></i></span></label>
             </div>
             <div class="sidebar-settings-actions"><button class="ghost-button" id="show-all-modules">Показать все модули</button><button class="personalization-text-button" id="reset-module-order">Сбросить порядок</button></div>
           </section>
@@ -885,7 +1195,7 @@
           <section class="premium-panel settings-card update-card">
             <span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>Обновления</h2>
             <p>Скачивание и установка новой версии внутри программы. После обновления приложение перезапустится; настройки, путь и ярлыки сохранятся.</p>
-            <div class="about-row"><span>Текущая версия</span><b id="update-current-version">5.6.8</b></div>
+            <div class="about-row"><span>Текущая версия</span><b id="update-current-version">6.0.0</b></div>
             <div class="update-actions">
               <button class="ghost-button" id="check-update-button">Проверить обновления</button>
               <span id="update-status">Проверка ещё не выполнялась</span>
@@ -1041,6 +1351,7 @@
   <script src="./app.js"></script>
   <script src="./local-cloud.js"></script>
   <script src="./partners.js"></script>
+  <script src="./optiscaler.js"></script>
   <script src="./social-hub.js"></script>
   <script src="./hypervisor.js"></script>
   <script src="./anticheat.js"></script>

@@ -99,11 +99,12 @@
     files: ["МОДУЛЬ 06", "Кряки"],
     utilities: ["МОДУЛЬ 07", "Утилиты"],
     partners: ["МОДУЛЬ 08", "Партнёры"],
+    optiscaler: ["МОДУЛЬ 09", "OptiScaler"],
     saves: ["МОДУЛЬ 02", "Менеджер сохранений"],
     settings: ["ПРИЛОЖЕНИЕ", "Настройки"],
   };
 
-  const moduleNames = ["fix", "saves", "dlc", "lua", "hypervisor", "files", "utilities", "partners"];
+  const moduleNames = ["fix", "saves", "dlc", "lua", "hypervisor", "files", "utilities", "partners", "optiscaler"];
   let hiddenModules = new Set();
   const platformHiddenModules = new Set();
   try {
@@ -2555,12 +2556,13 @@
   function activeDropZone() {
     if ($("#view-lua").classList.contains("active")) return $("#lua-drop-zone");
     if ($("#view-dlc").classList.contains("active")) return $("#dlc-drop-zone");
+    if ($("#view-optiscaler")?.classList.contains("active")) return $("#opti-drop-zone");
     if ($("#view-fix").classList.contains("active")) return $("#drop-zone");
     return null;
   }
 
   function clearDropHighlights() {
-    ["#drop-zone", "#lua-drop-zone", "#dlc-drop-zone"].forEach((selector) => $(selector).classList.remove("dragover"));
+    ["#drop-zone", "#lua-drop-zone", "#dlc-drop-zone", "#opti-drop-zone"].forEach((selector) => $(selector)?.classList.remove("dragover"));
   }
 
   let lastDropKey = "";
@@ -2581,6 +2583,8 @@
       await luaInstall(paths);
     } else if (active === "dlc") {
       await scanDlcDirectory(paths[0]);
+    } else if (active === "optiscaler") {
+      window.dispatchEvent(new CustomEvent("cgs:optiscaler-drop", { detail: { paths } }));
     } else if ((active === "fix" || active === "home") && !hiddenModules.has("fix")) {
       switchView("fix");
       await scanDirectory(paths[0]);
@@ -2619,7 +2623,7 @@
       if ($("#view-lua")?.classList.contains("active")) refreshMillenniumStatus();
       call("luatools_restore_manifests", { steamPath: state.lua.steamPath || null }).catch(() => {});
     }, 3_000);
-    log("Crocodile Gena Studio 5.6.8 инициализирован", "system");
+    log("Crocodile Gena Studio 6.0.0 инициализирован", "system");
     log(invoke ? "Все компоненты готовы к работе" : "Запустите установленное приложение", invoke ? "success" : "error");
     if (invoke) {
       await tauri.event?.listen("cgs-update-progress", (event) => { if(state.updates.installing) updateProgress(event.payload); });
