@@ -10,7 +10,7 @@ Nine workspaces for Steam & multi-launcher tools, OptiScaler management, save ba
 Built for Windows. Powered by Rust and Tauri.
 
 <p>
-  <img alt="Version 6.0.0" src="https://img.shields.io/badge/version-6.0.0-63f5c2?style=flat-square&labelColor=10141d" />
+  <img alt="Version 6.0.1" src="https://img.shields.io/badge/version-6.0.1-63f5c2?style=flat-square&labelColor=10141d" />
   <img alt="Windows 10 and 11, x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20%C2%B7%20x64-82d9ff?style=flat-square&labelColor=10141d" />
   <img alt="Rust and Tauri 2" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-a987ff?style=flat-square&labelColor=10141d" />
   <img alt="Project code: GPL-3.0-only" src="https://img.shields.io/badge/project%20code-GPL--3.0--only-63f5c2?style=flat-square&labelColor=10141d" />
