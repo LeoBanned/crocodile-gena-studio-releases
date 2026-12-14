@@ -1,0 +1,80 @@
+#view-lua [hidden] { display:none !important }
+#view-lua .saves-layout { container-type:inline-size; gap:16px }
+#view-lua .hv-module-tabs { margin:0 0 16px }
+#view-lua .lua-find-panel {
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:14px;
+  min-height:0; padding:22px 24px; overflow:visible; position:relative; isolation:isolate
+}
+#view-lua .lua-find-panel > div { max-width:none }
+#view-lua .lua-find-panel::before { border-radius:inherit }
+#view-lua .lua-find-panel .lua-search-wrap { z-index:4 }
+#view-lua .lua-heading-tools p { font-size:12px; color:inherit; text-shadow:0 1px 3px #0004 }
+#view-lua .lua-autoupdate small { font-size:11px; color:inherit }
+#lua-steam-hint, #lua-settings .millennium-plugin-copy p { font-size:12px; line-height:1.55; color:var(--snow-muted,var(--muted)) }
+#lua-settings .steam-patch-heading { flex-wrap:wrap; flex:1; min-width:190px }
+#lua-settings #steam-patch-panel .local-cloud-heading { align-items:flex-start }
+#lua-settings .local-cloud-toggle { align-self:center }
+.lua-library-tools, .lua-loader-row { display:flex; align-items:center; gap:12px }
+#view-lua .lua-search-wrap { flex:1; min-width:0; margin:0 }
+#view-lua .lua-search-entry { margin:0; height:46px }
+#lua-browse-button { height:46px; gap:10px }
+#view-lua .lua-heading-tools { flex-direction:row; flex-wrap:wrap; align-items:center; margin:0; gap:14px; grid-column:1/-1 }
+#view-lua .lua-autoupdate { margin:0 }
+.lua-library-tools { flex-wrap:wrap; padding:20px 24px 0 }
+.lua-library-tools h3 { margin:0 auto 0 0; font-size:19px }
+#lua-count { font-size:13px; margin-left:6px; color:var(--ice,var(--accent)) }
+#lua-library-filter { min-width:0; width:clamp(225px,28%,370px); height:38px; border:1px solid var(--line); background:rgba(85,148,188,.07); color:inherit; border-radius:10px; padding:0 13px; font-size:12px }
+#lua-library-filter::placeholder { color:var(--snow-muted,var(--muted)) }
+#lua-library-filter:focus-visible { outline:2px solid var(--ice,var(--accent)) }
+#lua-no-results { padding:32px; text-align:center }
+#lua-games { grid-template-columns:repeat(2,minmax(0,1fr)); padding:18px 24px 24px }
+#lua-games .lua-game { display:grid; grid-template-columns:32% minmax(0,1fr); min-height:150px; opacity:1 }
+#lua-games .lua-game-cover { width:100%; height:100%; border:0; padding:0; aspect-ratio:auto; mask-image:linear-gradient(to right,#000 79%,transparent) }
+#lua-games .lua-game-cover img { display:block; position:absolute; inset:0 }
+#lua-games .lua-game-cover:not(.loaded) img { opacity:0 }
+#lua-games .disabled .lua-game-cover { filter:grayscale(.85); opacity:.65 }
+#lua-games .lua-game-info { padding:15px 16px 15px 8px; gap:8px; min-width:0 }
+#lua-games .lua-game-info strong { font-size:15px }
+.lua-power { display:inline-flex; align-items:center; gap:6px; cursor:pointer; padding:5px 8px; border-radius:8px; border:1px solid currentColor; background:transparent; color:var(--muted); font-size:11px; font-weight:700 }
+.lua-power::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor }
+.lua-power[aria-pressed=true] { color:var(--ice,var(--accent)); background:rgba(65,185,235,.08) }
+.lua-power:hover { box-shadow:inset 0 0 9px #67cfff38 }
+.lua-game-meta,.lua-game-badges { display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:11px; color:var(--snow-muted,var(--muted)) }
+.lua-game-meta span { border-left:1px solid var(--line); margin-left:4px; padding-left:9px }
+#lua-games .lua-game-actions { width:100%; padding:3px 0 0; margin-top:auto; flex-wrap:wrap }
+#lua-games .lua-game-actions button { padding:0 6px; font-size:11px; flex:1 0 auto }
+#lua-settings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch }
+#lua-settings > .premium-panel { padding:24px; min-width:0; overflow-wrap:anywhere; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:16px }
+#lua-settings .local-cloud-heading, #lua-settings .local-cloud-actions, #lua-settings .millennium-plugin-actions, #lua-settings .loader-update-banner { flex-wrap:wrap }
+#lua-settings .millennium-plugin-icon { display:none }
+#lua-settings .millennium-plugin-actions { padding:0; justify-content:flex-start; margin:0 }
+#lua-settings .millennium-plugin-copy { flex:auto }
+#lua-settings h3 { font-size:19px; margin:5px 0 0 }
+#lua-settings .lua-steam-row, #lua-settings .local-cloud-path, #lua-settings .local-cloud-footer { margin:0 }
+#lua-settings .lua-loader-row { justify-content:space-between }
+#lua-settings .lua-loader-row button { flex:none }
+#lua-settings .loader-update-banner { padding:12px; margin:0 }
+#lua-settings .lua-steam-card:has(.loader-update-banner:not([hidden])) #lua-update-dll-button { display:none }
+#lua-drop-zone { display:none; position:fixed; z-index:9999; inset:12px; pointer-events:none; place-items:center; border-radius:20px; background:#061425dc; color:#d5f6ff; border:2px dashed #88e2ff; font-size:21px }
+#lua-drop-zone.dragover { display:grid }
+:root[data-ui-holiday="on"][data-ui-contrast="normal"] #view-lua :is(#lua-browse-button,.lua-update-game,#lua-library-filter,.hv-module-tabs button.active) {
+  color:var(--ice) !important; background:var(--ice-glaze),var(--banner-button) !important;
+  border:1px solid var(--ice-line) !important; box-shadow:var(--ice-shadow) !important
+}
+:root[data-ui-holiday="on"] #view-lua :is(#lua-browse-button,.lua-update-game):enabled:hover { filter:brightness(1.2) }
+@container (max-width: 800px) {
+  #view-lua .lua-find-panel { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #view-lua .lua-search-wrap { grid-column:1/-1 }
+}
+@container (max-width: 930px) {
+  #lua-games { grid-template-columns:1fr }
+  #lua-settings > .premium-panel { grid-column:1/-1 }
+}
+@container (max-width: 640px) {
+  #view-lua .lua-find-panel { grid-template-columns:1fr }
+  #view-lua .lua-search-wrap { flex:auto }
+  .lua-library-tools h3 { width:100% }
+  #lua-games .lua-game { grid-template-columns:1fr }
+  #lua-games .lua-game-cover { height:145px; mask-image:none }
+  #lua-games .lua-game-info { padding:14px }
+}

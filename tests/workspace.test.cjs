@@ -35,6 +35,7 @@ function harness(options = {}) {
   setView(active.dataset.viewPanel);
   node('#lua-auto-update').checked = true;
   const context = {
+    selectLuaTab(id) { node("#view-lua").tab = id; },
     luaLoaderUpdating: Boolean(options.loaderBusy),
     $: node,
     $$: selector => selector === '[data-module-toggle]' ? toggles : [...nav, ...tiles],

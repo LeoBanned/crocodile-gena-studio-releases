@@ -703,7 +703,7 @@ mod tests {
         assert!(result.success, "{}", result.message);
         let metadata: serde_json::Value =
             serde_json::from_slice(&fs::read(plugin.join("plugin.json")).unwrap()).unwrap();
-        assert_eq!(metadata["version"], "0.5.5");
+        assert_eq!(metadata["version"], "0.5.8");
         assert!(
             fs::read_to_string(plugin.join("backend/install-loader.ps1"))
                 .unwrap()

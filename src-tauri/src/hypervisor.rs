@@ -87,16 +87,16 @@ fn set_steam_launch_inner(id:String,enabled:bool,account:Option<String>)->Result
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct GameEntry {
-    id: String,
-    name: String,
+pub(crate) struct GameEntry {
+    pub(crate) id: String,
+    pub(crate) name: String,
     exe_path: String,
     #[serde(default)]
     display_exe_path: String,
-    dir_path: String,
+    pub(crate) dir_path: String,
     loader_name: String,
     #[serde(default)]
-    shortcut_path: String,
+    pub(crate) shortcut_path: String,
     #[serde(default)]
     shortcut_brand_version: u8,
     #[serde(default)]
@@ -113,8 +113,8 @@ struct Library {
 
 #[derive(Serialize)]
 pub(crate) struct LibraryView {
-    selected_id: Option<String>,
-    games: Vec<GameEntry>,
+    pub(crate) selected_id: Option<String>,
+    pub(crate) games: Vec<GameEntry>,
 }
 
 #[derive(Serialize)]

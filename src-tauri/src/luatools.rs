@@ -32,6 +32,7 @@ pub struct LuaGame {
     pub appid: String,
     pub enabled: bool,
     pub status: String,
+    pub referenced_appids: BTreeSet<u64>,
     pub manifest_count: u64,
     pub missing_manifest_count: u64,
 }
@@ -699,15 +700,16 @@ fn sync_game_manifest_cache(lua_path: &Path, depotcache: &Path, cache: &Path) ->
     restored
 }
 
-fn game_health(lua_path: &Path, depotcache: &Path, enabled: bool) -> (String, u64, u64) {
-    if !enabled {
-        return ("disabled".into(), 0, 0);
-    }
+fn game_health(
+    lua_path: &Path,
+    depotcache: &Path,
+    enabled: bool,
+) -> (String, u64, u64, BTreeSet<u64>) {
     let Ok(content) = fs::read_to_string(lua_path) else {
-        return ("invalid_lua".into(), 0, 0);
+        return ("invalid_lua".into(), 0, 0, BTreeSet::new());
     };
     if content.trim().is_empty() || !content.to_ascii_lowercase().contains("addappid") {
-        return ("invalid_lua".into(), 0, 0);
+        return ("invalid_lua".into(), 0, 0, BTreeSet::new());
     }
     let refs = parse_manifest_refs(&content);
     let manifest_count = refs
@@ -719,12 +721,14 @@ fn game_health(lua_path: &Path, depotcache: &Path, enabled: bool) -> (String, u6
         })
         .count() as u64;
     let missing = refs.len() as u64 - manifest_count;
-    let status = if missing > 0 {
+    let status = if !enabled {
+        "disabled"
+    } else if missing > 0 {
         "missing_manifests"
     } else {
         "ready"
     };
-    (status.into(), manifest_count, missing)
+    (status.into(), manifest_count, missing, parse_lua_appids(&content))
 }
 
 /// Игры из реестра, для которых lua-файл всё ещё лежит в stplug-in (учитывая `.disabled`).
@@ -748,7 +752,7 @@ fn registry_games(
         if let Some(cache) = manifest_cache {
             sync_game_manifest_cache(&path, depotcache, cache);
         }
-        let (status, manifest_count, missing_manifest_count) =
+        let (status, manifest_count, missing_manifest_count, referenced_appids) =
             game_health(&path, depotcache, enabled);
         games.push(LuaGame {
             appid: appid.clone(),
@@ -756,6 +760,7 @@ fn registry_games(
             status,
             manifest_count,
             missing_manifest_count,
+            referenced_appids,
         });
     }
     games.sort_by(|a, b| {
@@ -1971,10 +1976,14 @@ paths = ["ignore"]
         .unwrap();
         fs::write(depotcache.join("481_123.manifest"), b"manifest").unwrap();
 
-        let (status, installed, missing) = game_health(&lua, &depotcache, true);
+        let (status, installed, missing, _) = game_health(&lua, &depotcache, true);
         assert_eq!(status, "missing_manifests");
         assert_eq!(installed, 1);
         assert_eq!(missing, 1);
+        let (disabled, count, _, refs) = game_health(&lua, &depotcache, false);
+        assert_eq!(disabled, "disabled");
+        assert_eq!(count, installed);
+        assert!(refs.contains(&480));
         fs::remove_dir_all(dir).unwrap();
     }
 

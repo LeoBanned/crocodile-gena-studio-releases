@@ -1,3 +1,4 @@
+import { winterStyle } from '../winter';
 import { callable } from '@steambrew/webkit';
 
 type HubcapUsage = {
@@ -75,10 +76,10 @@ function addStyles(): void {
       overflow: hidden;
       margin: 0 0 16px;
       padding: 17px;
-      border: 1px solid rgba(255, 110, 155, .18);
+      border: 1px solid rgba(125, 216, 255, .18);
       border-radius: 11px;
       background:
-        radial-gradient(circle at 0 0, rgba(255, 110, 155, .055), transparent 42%),
+        radial-gradient(circle at 0 0, rgba(125, 216, 255, .055), transparent 42%),
         linear-gradient(145deg, rgba(17, 20, 29, .98), rgba(9, 12, 18, .99));
       box-shadow:
         0 18px 42px rgba(0, 0, 0, .3),
@@ -92,7 +93,7 @@ function addStyles(): void {
       inset: 0 auto auto 0;
       width: 100%;
       height: 1px;
-      background: linear-gradient(90deg, transparent, rgba(255, 110, 155, .68), transparent);
+      background: linear-gradient(90deg, transparent, rgba(125, 216, 255, .68), transparent);
       opacity: .7;
     }
     #${PANEL_ID}[data-mode="button"],
@@ -167,10 +168,10 @@ function addStyles(): void {
       width: 38px;
       height: 38px;
       place-items: center;
-      border: 1px solid rgba(255, 110, 155, .24);
+      border: 1px solid rgba(125, 216, 255, .24);
       border-radius: 10px;
       color: #fff;
-      background: rgba(255, 110, 155, .075);
+      background: rgba(125, 216, 255, .075);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, .055);
       font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
       font-size: 21px;
@@ -190,7 +191,7 @@ function addStyles(): void {
     }
     #${PANEL_ID} .ryuu-subtitle {
       overflow: hidden;
-      color: #8c96a7;
+      color: #c2d6e8;
       font-size: 11.5px;
       line-height: 1.35;
       text-overflow: ellipsis;
@@ -205,10 +206,10 @@ function addStyles(): void {
       gap: 5px;
       margin: -4px 0 9px auto;
       padding: 4px 7px;
-      border: 1px solid rgba(255, 110, 155, .14);
+      border: 1px solid rgba(125, 216, 255, .14);
       border-radius: 999px;
       color: #8c96a7;
-      background: rgba(255, 110, 155, .04);
+      background: rgba(125, 216, 255, .04);
       font-size: 10px;
       line-height: 1;
       white-space: nowrap;
@@ -217,7 +218,7 @@ function addStyles(): void {
       display: none;
     }
     #${PANEL_ID} .ryuu-service-name {
-      color: #db9caf;
+      color: #97defa;
       font-weight: 700;
     }
     #${PANEL_ID} .ryuu-service-usage {
@@ -251,10 +252,10 @@ function addStyles(): void {
       width: 100%;
       height: 44px;
       padding: 0 16px;
-      border: 1px solid rgba(255, 110, 155, .28);
+      border: 1px solid rgba(125, 216, 255, .28);
       border-radius: 9px;
-      color: #e9a8bc;
-      background: rgba(255, 110, 155, .065);
+      color: #9de7ff;
+      background: linear-gradient(115deg,#203347,#0d1826 65%,#142637);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035);
       font: 650 14px/1 "Motiva Sans", Arial, sans-serif;
       letter-spacing: .1px;
@@ -265,15 +266,15 @@ function addStyles(): void {
       display: none;
     }
     #${PANEL_ID} .ryuu-button:hover {
-      color: #ffc0d1;
-      border-color: rgba(255, 110, 155, .43);
-      background: rgba(255, 110, 155, .105);
+      color: #e0f9ff;
+      border-color: rgba(125, 216, 255, .43);
+      background: linear-gradient(115deg,#284965,#142637);
       transform: translateY(-1px);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
     }
     #${PANEL_ID} .ryuu-button:active {
       transform: translateY(0);
-      background: rgba(255, 110, 155, .08);
+      background: rgba(125, 216, 255, .08);
     }
     #${PANEL_ID} .ryuu-button:disabled {
       cursor: wait;
@@ -397,10 +398,10 @@ function addStyles(): void {
       overflow: hidden;
       width: min(440px, calc(100vw - 48px));
       padding: 25px;
-      border: 1px solid rgba(255, 110, 155, .2);
+      border: 1px solid rgba(125, 216, 255, .2);
       border-radius: 16px;
       background:
-        radial-gradient(circle at 0 0, rgba(255, 110, 155, .055), transparent 42%),
+        radial-gradient(circle at 0 0, rgba(125, 216, 255, .055), transparent 42%),
         linear-gradient(145deg, #11151e, #090c12);
       box-shadow: 0 28px 90px rgba(0, 0, 0, .62), inset 0 1px 0 rgba(255, 255, 255, .04);
       color: #d6d7d8;
@@ -412,7 +413,7 @@ function addStyles(): void {
       position: absolute;
       inset: 0 0 auto;
       height: 2px;
-      background: linear-gradient(90deg, transparent, rgba(255, 110, 155, .72), transparent);
+      background: linear-gradient(90deg, transparent, rgba(125, 216, 255, .72), transparent);
     }
     #${MODAL_ID} .ryuu-modal-card[data-kind="error"]::before {
       background: linear-gradient(90deg, transparent, rgba(255, 91, 125, .78), transparent);
@@ -449,11 +450,11 @@ function addStyles(): void {
       font-weight: 600;
       transition: transform .15s ease, filter .15s ease, background .15s ease;
     }
-    #${MODAL_ID} button:hover { color: #fff; border-color: rgba(255, 110, 155, .22); background: rgba(255, 110, 155, .06); transform: translateY(-1px); }
+    #${MODAL_ID} button:hover { color: #fff; border-color: rgba(125, 216, 255, .22); background: rgba(125, 216, 255, .06); transform: translateY(-1px); }
     #${MODAL_ID} button.primary {
-      border-color: rgba(255, 110, 155, .28);
-      color: #f0abc0;
-      background: rgba(255, 110, 155, .085);
+      border-color: rgba(125, 216, 255, .28);
+      color: #a4ebff;
+      background: linear-gradient(120deg,#20384c,#0f1b29);
       box-shadow: none;
     }
     #${MODAL_ID} button.primary:hover {
@@ -467,6 +468,7 @@ function addStyles(): void {
       from { opacity: 0; transform: translateY(8px) scale(.985); }
     }
   `;
+  style.textContent += winterStyle(`#${PANEL_ID}[data-mode="full"], #${MODAL_ID} .ryuu-modal-card`);
   document.head.appendChild(style);
 }
 

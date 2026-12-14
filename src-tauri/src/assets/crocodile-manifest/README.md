@@ -39,7 +39,7 @@ npm run build
 <Steam>\millennium\plugins\crocodile-manifest
 ```
 
-Версия плагина: **0.5.3**. Не исключайте `backend/loader` (включая `compatibility`) и
+Версия плагина: **0.5.8**. Не исключайте `backend/loader` (включая `compatibility`) и
 `backend/install-loader.ps1` из комплекта. В программе установка/обновление
 плагина сразу настраивает тот же загрузчик, что использует CrocLua.
 Если старые DLL заняты Steam, полностью закройте Steam и обновите плагин через

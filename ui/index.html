@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="./social-hub.css" />
   <link rel="stylesheet" href="./onboarding.css" />
   <link rel="stylesheet" href="./holiday.css" />
+  <link rel="stylesheet" href="./croclua.css" />
   <script src="./personalization.js"></script>
 </head>
 <body>
@@ -164,12 +165,20 @@
             <div>
               <span class="hero-kicker">MODULE 09</span>
               <h2>OptiScaler</h2>
-              <p>Установка стабильных и Nightly версий OptiScaler, выбор Proxy DLL и простая настройка апскейлеров для любой игры.</p>
+              <p>Установка Nightly-версий OptiScaler, выбор Proxy DLL и простая настройка апскейлеров для любой игры.</p>
             </div>
             <button type="button" class="opti-action-btn" id="opti-library-scan">
               <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5L17 17"/></svg>
               <span>Сканировать игры</span>
             </button>
+          </section>
+
+          <section class="premium-panel opti-cache-bar" id="opti-cache-bar">
+            <div class="opti-cache-info">
+              <span class="coming-label">КЭШ OPTISCALER</span>
+              <p id="opti-cache-size">Проверка размера кэша…</p>
+            </div>
+            <button type="button" class="secondary-button" id="opti-cache-clear" disabled>Очистить кэш</button>
           </section>
 
           <section class="premium-panel dlc-library-panel" id="opti-library-panel">
@@ -183,10 +192,24 @@
             </div>
             <div class="dlc-library-tools">
               <input id="opti-library-search" placeholder="Поиск установленной игры…" type="search" />
+              <button type="button" class="opti-action-btn opti-btn-update hidden" id="opti-update-all-btn">
+                <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
+                <span id="opti-update-all-label">Обновить все</span>
+              </button>
               <button type="button" class="opti-action-btn" id="opti-library-folder">
                 <svg viewBox="0 0 20 20"><path d="M3 6h5l2 2h7v8H3z"/></svg>
                 <span>Добавить библиотеку</span>
               </button>
+            </div>
+            <div class="opti-batch-progress hidden" id="opti-batch-progress">
+              <div class="opti-batch-head">
+                <strong id="opti-batch-text">Обновление…</strong>
+                <div class="opti-batch-right">
+                  <span id="opti-batch-meta"></span>
+                  <button type="button" class="secondary-button opti-btn-danger" id="opti-batch-cancel">Отменить</button>
+                </div>
+              </div>
+              <progress id="opti-batch-bar" max="100" value="0"></progress>
             </div>
             <div class="dlc-library-empty" id="opti-library-empty">
               <span>⚡</span>
@@ -223,42 +246,22 @@
               <button type="button" class="opti-action-btn" id="opti-back">← <span>К списку игр</span></button>
             </div>
 
-            <section class="premium-panel game-panel">
-              <div class="game-summary" style="grid-column:1/-1">
-                <div class="game-title-row">
-                  <div>
-                    <span class="coming-label" id="opti-state-chip">НЕ УСТАНОВЛЕН</span>
-                    <h2 id="opti-game-title">Название игры</h2>
-                  </div>
-                  <button type="button" class="icon-button" id="opti-rescan-button" title="Повторить сканирование">
-                    <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
-                  </button>
-                </div>
-                <div class="metadata-grid">
-                  <div><small>ДВИЖОК</small><strong id="opti-engine-value">—</strong></div>
-                  <div><small>НАЙДЕНО EXE</small><strong id="opti-exe-count">0</strong></div>
-                </div>
-                <div class="opti-upscaler-tags" id="opti-upscaler-tags"></div>
-              </div>
-            </section>
-
             <div class="opti-detail-grid">
+              <div class="opti-col-stack">
               <section class="premium-panel opti-card">
                 <div class="opti-card-head">
                   <div>
                     <span class="coming-label">ШАГ 01 · ВЕРСИЯ И DLL</span>
                     <h3>Сборка OptiScaler</h3>
-                    <p>Для работы плагина MFG Unlocker рекомендуется скачивать Nightly / Тестовую версию OptiScaler.</p>
+                    <p>Актуальные Nightly-сборки OptiScaler (с OptiPatcher, Streamline и libxess_fg).</p>
                   </div>
                 </div>
 
-                <div class="opti-segment" role="group" aria-label="Канал релизов OptiScaler">
-                  <button type="button" data-opti-channel="stable" class="active" aria-pressed="true">Стабильные</button>
-                  <button type="button" data-opti-channel="nightly" aria-pressed="false">Nightly / Тестовые</button>
-                </div>
-
                 <div class="opti-field">
-                  <label for="opti-release-trigger">Версия OptiScaler</label>
+                  <div class="opti-plugin-title">
+                    <label for="opti-release-trigger">Версия OptiScaler (Nightly)</label>
+                    <span class="opti-update-pill hidden" id="opti-release-update-pill"></span>
+                  </div>
                   <div class="opti-select-row">
                     <div class="opti-dropdown" id="opti-release-dropdown">
                       <button type="button" class="opti-dropdown-trigger" id="opti-release-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Версия OptiScaler">
@@ -272,6 +275,9 @@
                     </button>
                   </div>
                   <p class="opti-note" id="opti-release-status"></p>
+                  <div class="opti-mfg-actions hidden" id="opti-release-update-actions">
+                    <button type="button" class="secondary-button opti-btn-update" id="opti-update-btn">Обновить OptiScaler</button>
+                  </div>
                 </div>
 
                 <div class="opti-field">
@@ -293,6 +299,62 @@
                   <p class="opti-note" id="opti-proxy-note"></p>
                 </div>
               </section>
+
+              <section class="premium-panel opti-card" id="opti-addons-panel">
+                <div class="opti-card-head">
+                  <div>
+                    <span class="coming-label">ДОПОЛНЕНИЯ · FRAME GENERATION</span>
+                    <h3>Модули FG</h3>
+                    <p>Плагин MFG Unlocker и DLL dlssg-to-xefg устанавливаются вместе для полной работы FG.</p>
+                  </div>
+                </div>
+
+                <div class="opti-addon-block" id="opti-mfg-block">
+                  <div class="opti-plugin-title">
+                    <strong>Плагин MFG Unlocker</strong>
+                    <span class="opti-update-pill hidden" id="opti-mfg-update-pill"></span>
+                  </div>
+                  <small id="opti-mfg-status">Ставит <code>MFGUnlocker.asi</code> в <code>optiscaler\plugins</code> и включает <code>LoadAsiPlugins=true</code>.</small>
+                  <div class="opti-select-row">
+                    <div class="opti-dropdown" id="opti-mfg-dropdown">
+                      <button type="button" class="opti-dropdown-trigger" id="opti-mfg-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Версия MFG Unlocker">
+                        <span id="opti-mfg-label">Загрузка…</span>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                      </button>
+                      <div class="opti-dropdown-menu hidden" id="opti-mfg-menu" role="listbox" aria-label="Версия MFG Unlocker"></div>
+                    </div>
+                    <button type="button" class="opti-icon-btn" id="opti-mfg-refresh" title="Проверить обновления MFG Unlocker">
+                      <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="opti-addon-block" id="opti-xefg-block">
+                  <div class="opti-plugin-title">
+                    <strong>DLL dlssg-to-xefg</strong>
+                    <span class="opti-update-pill hidden" id="opti-xefg-update-pill"></span>
+                  </div>
+                  <small id="opti-xefg-status">Ставит DLL из архива в <code>optiscaler\custom\FakeMichau\dlssg</code>.</small>
+                  <div class="opti-select-row">
+                    <div class="opti-dropdown" id="opti-xefg-dropdown">
+                      <button type="button" class="opti-dropdown-trigger" id="opti-xefg-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Версия dlssg-to-xefg">
+                        <span id="opti-xefg-label">Загрузка…</span>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                      </button>
+                      <div class="opti-dropdown-menu hidden" id="opti-xefg-menu" role="listbox" aria-label="Версия dlssg-to-xefg"></div>
+                    </div>
+                    <button type="button" class="opti-icon-btn" id="opti-xefg-refresh" title="Проверить обновления dlssg-to-xefg">
+                      <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="opti-mfg-actions" id="opti-both-actions">
+                  <button type="button" class="secondary-button" id="opti-both-btn">Установить модули FG</button>
+                  <button type="button" class="secondary-button opti-btn-danger hidden" id="opti-both-remove-btn">Удалить модули FG</button>
+                </div>
+              </section>
+              </div>
 
               <section class="premium-panel opti-card">
                 <div class="opti-card-head">
@@ -326,13 +388,29 @@
                   <div class="opti-fg-head">
                     <span class="coming-label">FRAME GENERATION (FG)</span>
                   </div>
-                  <div class="opti-fg-summary">
-                    <p><strong>Рекомендуемые связки:</strong></p>
-                    <ul class="opti-fg-methods">
-                      <li><code>FG Input: DLSS-G</code> → <code>FG Output: XeFG</code> — для работы мультигенерации.</li>
-                      <li><code>FG Input: NvngxFG</code> → <code>FG Nvgx: MFGUnlocker</code> — самый лучший метод для работы плагина генерации кадров.</li>
-                      <li><code>FG Input: Upscaler</code> → <code>FG Output: DLSS-G</code> → <code>FG Nvgx: MFGUnlocker</code> — когда в игре нет генерации кадров.</li>
-                    </ul>
+                  <div class="opti-profiles-panel">
+                    <div class="opti-profiles-head">
+                      <strong>Быстрые профили</strong>
+                      <small>В 1 клик ставит последнюю Nightly, OptiPatcher, Streamline, MFG Unlocker, dlssg-to-xefg и настраивает OptiScaler.ini.</small>
+                    </div>
+                    <div class="opti-profiles-grid">
+                      <button type="button" class="opti-profile-card" id="opti-profile-no-fg" data-opti-profile="no_fg">
+                        <span class="opti-profile-top">
+                          <strong>БЕЗ FG</strong>
+                          <span class="opti-profile-tag">1 клик</span>
+                        </span>
+                        <span class="opti-profile-desc">Когда в игре нет генерации кадров</span>
+                        <span class="opti-profile-meta"><code>Upscaler</code> → <code>DLSS-G</code> → <code>MFGUnlocker</code></span>
+                      </button>
+                      <button type="button" class="opti-profile-card" id="opti-profile-with-fg" data-opti-profile="with_fg">
+                        <span class="opti-profile-top">
+                          <strong>С FG</strong>
+                          <span class="opti-profile-tag">1 клик</span>
+                        </span>
+                        <span class="opti-profile-desc">Когда в игре есть генерация кадров</span>
+                        <span class="opti-profile-meta"><code>NvngxFG</code> → <code>MFGUnlocker</code></span>
+                      </button>
+                    </div>
                   </div>
                   <div class="opti-two-col">
                     <div class="opti-field">
@@ -373,31 +451,6 @@
                       <small id="opti-fg-nvgx-hint">Доступно после установки FG-плагинов.</small>
                     </div>
                   </div>
-                  <div class="opti-plugin-panel" id="opti-mfg-panel">
-                    <div class="opti-plugin-head">
-                      <div class="opti-plugin-title">
-                        <strong>Плагин MFG Unlocker</strong>
-                        <span class="opti-update-pill hidden" id="opti-mfg-update-pill"></span>
-                      </div>
-                      <small id="opti-mfg-status">Ставит <code>MFGUnlocker.asi</code> в <code>optiscaler\plugins</code> и включает <code>LoadAsiPlugins=true</code>.</small>
-                    </div>
-                    <div class="opti-select-row">
-                      <div class="opti-dropdown" id="opti-mfg-dropdown">
-                        <button type="button" class="opti-dropdown-trigger" id="opti-mfg-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Версия MFG Unlocker">
-                          <span id="opti-mfg-label">Загрузка…</span>
-                          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                        </button>
-                        <div class="opti-dropdown-menu hidden" id="opti-mfg-menu" role="listbox" aria-label="Версия MFG Unlocker"></div>
-                      </div>
-                      <button type="button" class="opti-icon-btn" id="opti-mfg-refresh" title="Проверить обновления MFG Unlocker">
-                        <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
-                      </button>
-                    </div>
-                    <div class="opti-mfg-actions">
-                      <button type="button" class="secondary-button" id="opti-mfg-btn">Установить плагин</button>
-                      <button type="button" class="secondary-button opti-btn-danger hidden" id="opti-mfg-remove-btn">Удалить плагин</button>
-                    </div>
-                  </div>
                 </div>
 
                 <div class="opti-field">
@@ -418,6 +471,10 @@
                   <label class="opti-switch-row">
                     <span><strong>Оверлей FPS</strong><small>Показывать счётчик кадров поверх игры</small></span>
                     <span class="switch"><input type="checkbox" id="opti-show-fps" /><i></i></span>
+                  </label>
+                  <label class="opti-switch-row">
+                    <span><strong>Логи в файл (LogToFile)</strong><small>Записывать журнал работы OptiScaler в папку игры</small></span>
+                    <span class="switch"><input type="checkbox" id="opti-log-to-file" /><i></i></span>
                   </label>
                 </div>
 
@@ -466,7 +523,6 @@
           <div class="workspace-main">
             <section class="intro-strip">
               <div><span class="intro-badge">MODULE 01</span><h2>Universal Online Fix</h2><p>Сканирование, настройка Steam и поддержка Epic Online Services в одном потоке.</p></div>
-              <div class="intro-art"><span></span><span></span><div>01</div></div>
             </section>
 
             <section class="premium-panel path-panel">
@@ -695,7 +751,55 @@
       </section>
 
       <section class="view" id="view-lua" data-view-panel="lua">
-        <div class="saves-layout">
+        <div class="hv-module-tabs" role="tablist" aria-label="CrocLua">
+          <button type="button" class="active" role="tab" id="lua-tab-games" aria-selected="true" aria-controls="lua-library"><span aria-hidden="true">🎮</span>Игры</button>
+          <button type="button" role="tab" id="lua-tab-settings" aria-selected="false" tabindex="-1" aria-controls="lua-settings"><span aria-hidden="true">⚙️</span>Настройки Steam</button>
+        </div>
+        <div id="lua-library" role="tabpanel" aria-labelledby="lua-tab-games" class="saves-layout">
+          <section class="premium-panel saves-hero lua-find-panel">
+            <div class="lua-search-wrap">
+              <div class="path-entry lua-search-entry">
+                <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5"/><path d="M13 13l4 4"/></svg>
+                <input id="lua-search-input" type="text" autocomplete="off" spellcheck="false" placeholder="Введите название игры или AppID…" />
+                <span class="lua-search-spin hidden" id="lua-search-spin"></span>
+              </div>
+              <div class="lua-search-dropdown hidden" id="lua-search-dropdown"></div>
+            </div>
+            <button class="secondary-button" id="lua-browse-button"><svg viewBox="0 0 20 20"><path d="M3 6h5l2 2h7v8H3z"/></svg>Добавить .lua / .zip</button>
+            <button class="install-button" id="lua-restart-button"><span>Перезапустить Steam</span><svg viewBox="0 0 20 20"><path d="M16 6a7 7 0 10.5 5M16 3v3.5h-3.5"/></svg></button>
+            <div class="lua-heading-tools">
+              <label class="lua-autoupdate"><span class="switch"><input type="checkbox" id="lua-auto-update" checked /><i></i></span><small>Автообновление игр</small></label>
+              <span class="hubcap-limit-badge hidden" id="hubcap-limit-badge">HubCap: 0/25 · осталось 25</span>
+              <p>Для добавления перетащите .lua, .manifest или .zip в окно. После изменений перезапустите Steam.</p>
+            </div>
+          </section>
+          <section class="premium-panel save-browser">
+            <div class="lua-library-tools">
+              <h3>Добавленные игры <span id="lua-count">0</span></h3>
+              <input id="lua-library-filter" type="search" placeholder="Фильтр по названию или AppID" aria-label="Фильтр библиотеки" autocomplete="off">
+              <button class="ghost-button" id="lua-refresh-button">Обновить список</button>
+            </div>
+            <p id="lua-no-results" hidden>Нет игр по этому запросу</p>
+            <div class="save-empty" id="lua-empty">
+              <span><svg viewBox="0 0 32 32"><path d="M16 5l9 4v7c0 6-4 9.5-9 11-5-1.5-9-5-9-11V9z"/><path d="M12 16l3 3 5-5"/></svg></span>
+              <h3>Пока ничего не добавлено</h3>
+              <p>Перетащите файлы игры в окно, чтобы добавить её в Steam.</p>
+            </div>
+            <div class="lua-games hidden" id="lua-games"></div>
+          </section>
+        </div>
+        <div id="lua-settings" class="saves-layout" role="tabpanel" aria-labelledby="lua-tab-settings" hidden>
+            <article class="premium-panel lua-steam-card">
+            <div><span class="coming-label">STEAM</span><h3>Путь и загрузчик</h3></div>
+              <div class="lua-steam-row">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8l6 2-4 5-4-1z"/></svg>
+                <input id="lua-steam-path" type="text" spellcheck="false" placeholder="Steam не найден" />
+                <button class="ghost-button" id="lua-steam-browse">Изменить</button>
+              </div>
+            <div class="lua-loader-row">
+              <span id="lua-steam-hint" role="status">Проверка…</span>
+                <button type="button" class="ghost-button windows-only" id="lua-update-dll-button" aria-haspopup="dialog" aria-controls="lua-dll-dialog">Обновить DLL</button>
+            </div>
           <div class="loader-update-banner windows-only" id="loader-update-banner" hidden>
             <span class="loader-update-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></span>
             <div class="loader-update-copy" role="status" aria-live="polite">
@@ -704,30 +808,7 @@
             </div>
             <button type="button" class="primary-button loader-update-action" id="loader-update-action" aria-haspopup="dialog" aria-controls="lua-dll-dialog">Обновить DLL</button>
           </div>
-
-          <section class="premium-panel saves-hero">
-            <div>
-              <span class="hero-kicker">MODULE 04</span>
-              <h2>CrocLua</h2>
-              <p>Добавляйте игры прямо в библиотеку Steam. Перетащите файлы <code>.lua</code>, <code>.manifest</code> или <code>.zip</code> — программа сама разложит их по нужным папкам Steam. Затем перезапустите Steam, и игра появится в клиенте.</p>
-            </div>
-            <button class="install-button" id="lua-restart-button"><span>Перезапустить Steam</span><svg viewBox="0 0 20 20"><path d="M16 6a7 7 0 10.5 5M16 3v3.5h-3.5"/></svg></button>
-          </section>
-
-          <div class="lua-status-grid">
-            <article class="premium-panel save-stat"><small>LUA НА БОРТУ</small><strong id="lua-count">0</strong><span>добавлено через программу</span></article>
-            <article class="premium-panel lua-steam-card">
-              <small>РАСПОЛОЖЕНИЕ STEAM</small>
-              <div class="lua-steam-row">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8l6 2-4 5-4-1z"/></svg>
-                <input id="lua-steam-path" type="text" spellcheck="false" placeholder="Steam не найден" />
-                <button type="button" class="ghost-button windows-only" id="lua-update-dll-button" aria-haspopup="dialog" aria-controls="lua-dll-dialog">Обновить DLL</button>
-                <button class="ghost-button" id="lua-steam-browse">Изменить</button>
-              </div>
-              <span id="lua-steam-hint">Определяется автоматически из реестра</span>
-            </article>
-          </div>
-
+          </article>
           <section class="premium-panel local-cloud-panel windows-only" id="local-cloud-panel">
             <div class="local-cloud-heading">
               <div><span class="coming-label">CLOUDREDIRECT · LOCAL</span><h3 id="lc-title">Локальное облако</h3></div>
@@ -769,50 +850,6 @@
               <button class="install-button hidden" id="millennium-install-button" disabled><span>Проверка…</span></button>
               <button class="uninstall-button hidden" id="millennium-remove-button">Удалить</button>
             </div>
-          </section>
-
-          <section class="premium-panel path-panel lua-find-panel">
-            <div class="section-heading">
-              <span class="step-index">01</span>
-              <div><h3>Найдите и получите игру</h3><p>Введите название или AppID — выберите игру, и манифесты автоматически попадут в нужные папки Steam.</p></div>
-              <div class="lua-heading-tools">
-                <span class="hubcap-limit-badge hidden" id="hubcap-limit-badge">HubCap: 0/25 · осталось 25</span>
-                <label class="lua-autoupdate"><span class="switch"><input type="checkbox" id="lua-auto-update" checked /><i></i></span><small>Автообновление игр</small></label>
-              </div>
-            </div>
-            <div class="lua-search-wrap">
-              <div class="path-entry lua-search-entry">
-                <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5"/><path d="M13 13l4 4"/></svg>
-                <input id="lua-search-input" type="text" autocomplete="off" spellcheck="false" placeholder="Введите название игры или AppID…" />
-                <span class="lua-search-spin hidden" id="lua-search-spin"></span>
-              </div>
-              <div class="lua-search-dropdown hidden" id="lua-search-dropdown"></div>
-            </div>
-          </section>
-
-          <section class="premium-panel path-panel">
-            <div class="section-heading">
-              <span class="step-index">02</span>
-              <div><h3>Или добавьте файлы вручную</h3><p>Файлы автоматически помещаются в нужные папки Steam (<code>config/lua</code>, <code>depotcache</code>).</p></div>
-            </div>
-            <div class="drop-zone" id="lua-drop-zone">
-              <span class="folder-illustration"><svg viewBox="0 0 48 48"><path d="M24 8v22M15 22l9 9 9-9"/><path d="M8 34v4a2 2 0 002 2h28a2 2 0 002-2v-4"/></svg></span>
-              <div class="path-copy"><strong>Перетащите сюда .lua, .manifest или .zip</strong><span>они автоматически попадут в нужные папки Steam</span></div>
-              <button class="secondary-button" id="lua-browse-button"><svg viewBox="0 0 20 20"><path d="M3 6h5l2 2h7v8H3z"/></svg>Обзор файлов</button>
-            </div>
-          </section>
-
-          <section class="premium-panel save-browser">
-            <div class="save-browser-header">
-              <div><span class="coming-label">БИБЛИОТЕКА ЗАГРУЗЧИКА</span><h3>Добавленные игры</h3><p>Отключайте, удаляйте или обновляйте список. После изменений перезапустите Steam.</p></div>
-              <div class="save-selection-actions"><button class="ghost-button" id="lua-refresh-button">Обновить</button></div>
-            </div>
-            <div class="save-empty" id="lua-empty">
-              <span><svg viewBox="0 0 32 32"><path d="M16 5l9 4v7c0 6-4 9.5-9 11-5-1.5-9-5-9-11V9z"/><path d="M12 16l3 3 5-5"/></svg></span>
-              <h3>Пока ничего не добавлено</h3>
-              <p>Перетащите файлы игры выше, чтобы добавить её в Steam.</p>
-            </div>
-            <div class="lua-games hidden" id="lua-games"></div>
           </section>
         </div>
       </section>
@@ -1134,7 +1171,19 @@
                 <label class="personalization-row"><span>Акцентное свечение</span><span class="switch"><input id="ui-glow" type="checkbox" checked /><i></i></span></label>
               </div>
             </details>
-            <label class="personalization-row holiday-setting"><span><strong>Новогоднее оформление</strong><small>Снег и праздничные детали. Ваш стиль сохраняется.</small></span><span class="switch"><input id="ui-holiday" type="checkbox" checked /><i></i></span></label>
+            <div class="holiday-options">
+              <label class="personalization-row holiday-setting"><span><strong>Новогоднее оформление</strong><small>Северное сияние, иней и заснеженные ели.</small></span><span class="switch"><input id="ui-holiday" type="checkbox" checked /><i></i></span></label>
+              <div class="snow-setting">
+                <span id="snowfall-label">Снегопад</span>
+                <div class="personalization-segment" role="group" aria-labelledby="snowfall-label">
+                  <button type="button" data-snowfall-choice="off">Выкл</button>
+                  <button type="button" data-snowfall-choice="light">Лёгкий</button>
+                  <button type="button" data-snowfall-choice="normal">Умеренный</button>
+                  <button type="button" data-snowfall-choice="heavy">Сильный</button>
+                </div>
+                <small class="snow-paused">Снегопад приостановлен настройками анимации или контрастности.</small>
+              </div>
+            </div>
             <div class="language-setting"><div><strong>Язык интерфейса</strong><small>Меняется моментально без перезапуска</small></div><div class="language-picker" role="group" aria-label="Язык интерфейса"><button class="active" data-language="ru">Русский</button><button data-language="en">English</button></div></div>
           </section>
 
@@ -1202,6 +1251,32 @@
             </div>
             <div class="update-download-actions hidden" id="update-download-actions">
               <button class="ghost-button hidden" id="download-portable-button">Обновить и перезапустить</button>
+            </div>
+          </section>
+
+          <section class="premium-panel settings-card windows-only" id="opti-context-menu-card">
+            <span class="coming-label">ПРОВОДНИК WINDOWS</span>
+            <h2>Контекстное меню (ПКМ)</h2>
+            <p>Один переключатель для папок игр, .exe и ярлыков — ниже выберите нужные пункты (без прав администратора).</p>
+            <div class="module-visibility-list">
+              <label><span>Включить контекстное меню (ПКМ)</span><span class="switch"><input id="opti-ctx-master" type="checkbox" /><i></i></span></label>
+            </div>
+            <div class="ctx-groups hidden" id="opti-ctx-groups">
+              <div class="ctx-group">
+                <div class="ctx-group-head">
+                  <span class="ctx-group-title">Пункты меню · перетащите для изменения порядка</span>
+                  <button type="button" class="personalization-text-button" id="opti-ctx-reset-order">Сбросить порядок</button>
+                </div>
+                <div class="ctx-subitems" id="opti-ctx-chips">
+                  <label class="ctx-chip" data-ctx-chip="noFg"><i class="ctx-grip" aria-hidden="true">⋮⋮</i><input type="checkbox" data-ctx-action="noFg" checked /><span>OptiScaler: БЕЗ FG</span></label>
+                  <label class="ctx-chip" data-ctx-chip="withFg"><i class="ctx-grip" aria-hidden="true">⋮⋮</i><input type="checkbox" data-ctx-action="withFg" checked /><span>OptiScaler: С FG</span></label>
+                  <label class="ctx-chip" data-ctx-chip="update"><i class="ctx-grip" aria-hidden="true">⋮⋮</i><input type="checkbox" data-ctx-action="update" checked /><span>Обновить OptiScaler</span></label>
+                  <label class="ctx-chip" data-ctx-chip="uninstall"><i class="ctx-grip" aria-hidden="true">⋮⋮</i><input type="checkbox" data-ctx-action="uninstall" checked /><span>Удалить OptiScaler</span></label>
+                  <label class="ctx-chip" data-ctx-chip="hvAdd"><i class="ctx-grip" aria-hidden="true">⋮⋮</i><input type="checkbox" data-ctx-action="hvAdd" checked /><span>Добавить в Гипервизор</span></label>
+                  <label class="ctx-chip" data-ctx-chip="backupSaves"><i class="ctx-grip" aria-hidden="true">⋮⋮</i><input type="checkbox" data-ctx-action="backupSaves" checked /><span>Бэкап сейвов</span></label>
+                  <label class="ctx-chip" data-ctx-chip="openGameDir"><i class="ctx-grip" aria-hidden="true">⋮⋮</i><input type="checkbox" data-ctx-action="openGameDir" checked /><span>Открыть папку игры</span></label>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -1359,5 +1434,6 @@
   <script src="./archive.js"></script>
   <script src="./files.js"></script>
   <script src="./utilities.js"></script>
+  <div id="lua-drop-zone" aria-hidden="true"><strong>Перетащите сюда .lua, .manifest или .zip</strong></div>
 </body>
 </html>

@@ -238,6 +238,7 @@
     $("#page-eyebrow").textContent = viewMeta[name][0];
     $("#page-title").textContent = viewMeta[name][1];
     if (name === "lua") {
+      selectLuaTab("lua-tab-games");
       luaRefresh();
       checkLuaDllUpdate();
     }
@@ -266,6 +267,7 @@
       $("#modal-confirm").onclick = () => finish(true);
       $("#modal-cancel").onclick = () => finish(false);
     });
+    filterLuaGames();
   }
 
   window.cgsShowModal = showModal;
@@ -490,7 +492,7 @@
       const button = document.createElement("button");
       button.className = "dlc-library-game";
       button.disabled = state.dlc.scanning || state.dlc.libraryScanning;
-      const cover = document.createElement("div"); cover.className = "dlc-library-cover";
+      const cover = document.createElement("button"); cover.className = "dlc-library-cover";
       const placeholder = document.createElement("span"); placeholder.textContent = "🎮";
       const image = document.createElement("img"); image.src = game.headerImage; image.alt = ""; image.loading = "lazy";
       image.onerror = async () => {
@@ -957,6 +959,30 @@
     img.src = urls[0];
   }
 
+  function selectLuaTab(id) {
+    $$("#view-lua [role=tab]").forEach((tab) => {
+      const active = tab.id === id;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
+    });
+    $("#lua-search-dropdown").classList.add("hidden");
+  }
+
+  function filterLuaGames() {
+    const query = $("#lua-library-filter").value.trim().toLowerCase();
+    let matches = 0;
+    $$("#lua-games .lua-game").forEach((card) => {
+      const id = card.dataset.appid;
+      card.hidden = !id.includes(query) && !(state.lua.names[id] || "").toLowerCase().includes(query);
+      if (!card.hidden) matches++;
+    });
+    $("#lua-no-results").hidden = !state.lua.games.length || matches > 0;
+  }
+
+  const luaUpdating = new Set();
+
   function renderLuaGames() {
     const container = $("#lua-games");
     const empty = $("#lua-empty");
@@ -968,7 +994,7 @@
     container.replaceChildren();
     container.classList.toggle("hidden", games.length === 0);
     empty.classList.toggle("hidden", games.length > 0);
-    if (!games.length) return;
+    if (!games.length) return filterLuaGames();
 
     luaDrmObserver = "IntersectionObserver" in window
       ? new IntersectionObserver((entries) => {
@@ -990,6 +1016,8 @@
       const cover = document.createElement("div");
       cover.className = "lua-game-cover";
       const img = document.createElement("img");
+      img.loading = "lazy";
+      img.alt = "";
       const fallback = document.createElement("span");
       fallback.className = "lua-cover-fallback";
       fallback.textContent = game.appid;
@@ -1004,6 +1032,7 @@
       const title = document.createElement("strong");
       title.textContent = state.lua.names[game.appid] || `AppID ${game.appid}`;
       title.title = title.textContent;
+      title.dataset.i18nSkip = "";
       const status = document.createElement("span");
       const statusKey = game.status || (game.enabled ? "ready" : "disabled");
       status.className = `lua-game-status ${statusKey}`;
@@ -1013,19 +1042,37 @@
       } else if (statusKey === "invalid_lua") {
         status.textContent = "Lua повреждён";
         status.title = "Lua-файл пустой, недоступен или не содержит addappid";
-      } else if (statusKey === "disabled") {
-        status.textContent = "Отключена";
-      } else {
-        status.textContent = game.manifestCount ? `Готова · ${game.manifestCount} manifest` : "Готова";
       }
       const infoMain = document.createElement("div");
       infoMain.className = "lua-game-info-main";
-      infoMain.append(title, status);
+      const toggle = document.createElement("button");
+      toggle.className = "lua-power";
+      toggle.textContent = game.enabled ? "Вкл" : "Выкл";
+      toggle.title = game.enabled ? "Отключить" : "Включить";
+      toggle.setAttribute("aria-pressed", String(game.enabled));
+      toggle.addEventListener("click", () => luaToggle(game.appid, !game.enabled));
+      infoMain.append(title, toggle);
+      const meta = document.createElement("div");
+      meta.className = "lua-game-meta";
+      const dlc = document.createElement("span");
+      dlc.textContent = "DLC —";
+      const manifests = document.createElement("span");
+      manifests.textContent = "Манифесты";
+      meta.append("AppID " + game.appid, dlc, manifests, String(game.manifestCount ?? "—"));
+      const badges = document.createElement("div");
+      badges.className = "lua-game-badges";
+      if (needsAttention) badges.append(status);
       const drmBadge = document.createElement("span");
       drmBadge.className = "lua-drm-badge loading";
       drmBadge.textContent = "Защита…";
       drmBadge.title = "Получаем сведения о защите из Steam";
-      info.append(infoMain, drmBadge);
+      drmBadge.dlcCounter = (ids) => {
+        if (!Array.isArray(ids) || !Array.isArray(game.referencedAppids) || game.status === "invalid_lua") return;
+        const known = new Set(ids);
+        dlc.textContent = "DLC " + game.referencedAppids.filter(id => known.has(id)).length;
+      };
+      badges.append(drmBadge);
+      info.append(infoMain, meta, badges);
 
       const actions = document.createElement("div");
       actions.className = "lua-game-actions";
@@ -1033,17 +1080,20 @@
       details.className = "ghost-button";
       details.textContent = "Подробнее";
       details.addEventListener("click", () => luaOpenDetail(game.appid));
-      const toggle = document.createElement("button");
-      toggle.className = "ghost-button";
-      toggle.textContent = game.enabled ? "Отключить" : "Включить";
-      toggle.addEventListener("click", () => luaToggle(game.appid, !game.enabled));
+      const update = document.createElement("button");
+      update.className = "ghost-button lua-update-game";
+      update.textContent = "Обновить";
+      update.disabled = !game.enabled;
+      if (!game.enabled) update.title = "Для обновления включите игру";
+      update.addEventListener("click", () => luaGet(game.appid, state.lua.names[game.appid], true));
       const remove = document.createElement("button");
       remove.className = "ghost-button danger-ghost";
       remove.textContent = "Удалить";
       remove.addEventListener("click", () => luaRemove(game.appid));
-      actions.append(details, toggle, remove);
-
-      card.append(cover, info, actions);
+      actions.append(update, details, remove);
+      info.append(actions);
+      card.append(cover, info);
+      if (luaUpdating.has(String(game.appid))) card.querySelectorAll("button").forEach(button => button.disabled = true);
       container.appendChild(card);
       const cachedDrm = luaDrmCache.get(String(game.appid));
       if (cachedDrm) applyDrmBadge(drmBadge, cachedDrm);
@@ -1541,6 +1591,7 @@
   const luaDrmQueue = new Map();
 
   function applyDrmBadge(badge, info) {
+    badge.dlcCounter?.(info?.dlcIds);
     const allowedKinds = new Set(["denuvo", "launcher", "steam", "third-party", "unknown"]);
     const kind = allowedKinds.has(info?.kind) ? info.kind : "unknown";
     badge.className = `lua-drm-badge ${kind}`;
@@ -1680,7 +1731,17 @@
     }
   }
 
-  async function luaGet(appid, name) {
+  async function luaGet(appid, name, updating = false) {
+    const id = String(appid);
+    if (luaUpdating.has(id)) return;
+    luaUpdating.add(id);
+    const lockCard = (locked) => {
+      const card = $$("#lua-games .lua-game").find(item => item.dataset.appid === id);
+      card?.querySelectorAll("button").forEach(button => {
+        button.disabled = locked || (button.classList.contains("lua-update-game") && card.classList.contains("disabled"));
+      });
+    };
+    lockCard(true);
     $("#lua-search-dropdown").classList.add("hidden");
     const label = name || `AppID ${appid}`;
     const hubcap = state.lua.service === "hubcap";
@@ -1699,15 +1760,17 @@
             steamPath: state.lua.steamPath || null,
             autoUpdate: $("#lua-auto-update").checked,
           });
-      if (consumeResult(result)) {
+      if (consumeResult(result, updating && result.success ? "Игра обновлена. Перезапустите Steam." : result.message)) {
         if (!state.lua.names[appid] && name) state.lua.names[appid] = name;
         await luaRefresh();
-        await showModal("Игра получена", `${label} добавлена. Нажмите «Перезапустить Steam», чтобы она появилась в библиотеке.`, { symbol: "✓" });
+        if (!updating) await showModal("Игра получена", `${label} добавлена. Нажмите «Перезапустить Steam», чтобы она появилась в библиотеке.`, { symbol: "✓" });
       }
     } catch (error) {
       log(`Ошибка получения: ${errorText(error)}`, "error");
       toast(errorText(error), "error");
     } finally {
+      luaUpdating.delete(id);
+      lockCard(false);
       if (hubcap) refreshHubcapUsage();
     }
   }
@@ -1875,10 +1938,10 @@
     }
   }
 
-  function consumeResult(result) {
+  function consumeResult(result, message = result.message) {
     (result.logs || []).forEach((message) => log(message, String(message).startsWith("⚠") ? "error" : "info"));
     log(result.message, result.success ? "success" : "error");
-    toast(result.message, result.success ? "success" : "error");
+    toast(message, result.success ? "success" : "error");
     return result.success;
   }
 
@@ -2433,7 +2496,18 @@
     $("#dlc-uninstall-button").addEventListener("click", uninstallDlcUnlocker);
 
     $("#lua-browse-button").addEventListener("click", luaBrowseFiles);
-    $("#lua-drop-zone").addEventListener("dblclick", luaBrowseFiles);
+    $("#lua-library-filter").addEventListener("input", filterLuaGames);
+    $$("#view-lua [role=tab]").forEach((tab, index, tabs) => {
+      tab.addEventListener("click", () => selectLuaTab(tab.id));
+      tab.addEventListener("keydown", (event) => {
+        const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        const target = tabs[(next + tabs.length) % tabs.length];
+        selectLuaTab(target.id);
+        target.focus();
+      });
+    });
     $("#lua-refresh-button").addEventListener("click", luaRefresh);
     const dllDialog = $("#lua-dll-dialog");
     $("#lua-update-dll-button").addEventListener("click", () => {
@@ -2467,11 +2541,21 @@
       luaRefresh();
     });
     const luaDrop = $("#lua-drop-zone");
-    ["dragenter", "dragover"].forEach((name) => luaDrop.addEventListener(name, (event) => { event.preventDefault(); luaDrop.classList.add("dragover"); }));
-    ["dragleave", "drop"].forEach((name) => luaDrop.addEventListener(name, (event) => { event.preventDefault(); luaDrop.classList.remove("dragover"); }));
-    luaDrop.addEventListener("drop", (event) => {
-      const files = [...(event.dataTransfer?.files || [])].map((file) => file.path).filter(Boolean);
-      handleFileDrop(files);
+    // Native Tauri drops supply paths. WebView drag events also cover the sidebar and header.
+    ["dragenter", "dragover"].forEach(name => document.addEventListener(name, event => {
+      if (!$("#view-lua").classList.contains("active") || !event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      luaDrop.classList.add("dragover");
+    }));
+    document.addEventListener("dragleave", event => {
+      if (!event.relatedTarget) luaDrop.classList.remove("dragover");
+    });
+    document.addEventListener("drop", event => {
+      if (!$("#view-lua").classList.contains("active")) return;
+      event.preventDefault();
+      luaDrop.classList.remove("dragover");
+      const paths = Array.from(event.dataTransfer?.files || [], file => file.path).filter(Boolean);
+      if (paths.length) handleFileDrop(paths);
     });
     const luaDetail = $("#lua-detail-backdrop");
     $("#lua-detail-close").addEventListener("click", () => luaDetail.classList.add("hidden"));
@@ -2580,6 +2664,7 @@
     lastDropKey = key;
     lastDropAt = stamp;
     if (active === "lua") {
+      selectLuaTab("lua-tab-games");
       await luaInstall(paths);
     } else if (active === "dlc") {
       await scanDlcDirectory(paths[0]);

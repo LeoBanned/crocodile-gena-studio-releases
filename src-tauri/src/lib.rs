@@ -264,7 +264,13 @@ fn relaunch_as_admin() -> Result<(), String> {
 }
 
 pub fn run() {
+    if optiscaler::try_handle_instant_cli_action() {
+        return;
+    }
+    let quick_action = optiscaler::parse_cli_quick_action();
+    let is_quick_mode = quick_action.is_some();
     tauri::Builder::default()
+        .manage(optiscaler::OptiQuickState(std::sync::Mutex::new(quick_action)))
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 archive_install::clear_sessions();
@@ -366,6 +372,17 @@ pub fn run() {
             optiscaler::optiscaler_mfg_releases,
             optiscaler::optiscaler_install_mfg_unlocker,
             optiscaler::optiscaler_uninstall_mfg_unlocker,
+            optiscaler::optiscaler_xefg_releases,
+            optiscaler::optiscaler_install_xefg,
+            optiscaler::optiscaler_uninstall_xefg,
+            optiscaler::optiscaler_cache_info,
+            optiscaler::optiscaler_clear_cache,
+            optiscaler::optiscaler_context_menu_config,
+            optiscaler::optiscaler_set_context_menu_config,
+            optiscaler::optiscaler_context_menu_status,
+            optiscaler::optiscaler_set_context_menu,
+            optiscaler::optiscaler_get_quick_action,
+            optiscaler::optiscaler_run_quick_action,
             optiscaler::optiscaler_pick_archive,
             files::files_download,
             files::files_cancel_download,
@@ -385,12 +402,32 @@ pub fn run() {
             updates::cancel_update,
             updates::update_launch_ready,
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            if is_quick_mode {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.destroy();
+                }
+                let _ = tauri::WebviewWindowBuilder::new(
+                    app,
+                    "opti-quick",
+                    tauri::WebviewUrl::App("opti-quick.html".into()),
+                )
+                .title("OptiScaler — Crocodile Gena Studio")
+                .inner_size(500.0, 385.0)
+                .resizable(false)
+                .decorations(false)
+                .center()
+                .always_on_top(true)
+                .build();
+                return Ok(());
+            }
             if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
                 let _ = window.set_focus();
             }
             #[cfg(target_os = "windows")]
             tauri::async_runtime::spawn_blocking(|| {
+                optiscaler::refresh_context_menu_if_enabled();
                 if let Some(steam) = luatools::resolve_steam_path(None) {
                     if let Err(error) = millennium::update_installed_for_loader(&steam) {
                         eprintln!("Crocodile Manifest: {error}");

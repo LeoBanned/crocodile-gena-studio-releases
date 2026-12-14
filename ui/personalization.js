@@ -13,7 +13,15 @@
     tahoma: 'Tahoma, "Segoe UI", sans-serif',
     consolas: 'Consolas, "Cascadia Mono", monospace',
   };
-  const DEFAULTS = { theme: "graphite", sidebar: "full", scale: 100, shape: "soft", font: "system", weight: "regular", contrast: "normal", motion: true, glow: true, holiday: true, mascot: true, mascotPlace: "sidebar", reactions: true, order: MODULES };
+  const DEFAULTS = { theme: "graphite", sidebar: "full", scale: 100, shape: "soft", font: "system", weight: "regular", contrast: "normal", motion: true, glow: true, holiday: true, snowfall: "normal", mascot: true, mascotPlace: "sidebar", reactions: true, order: MODULES };
+  const CHOICES = [
+    ["[data-theme-choice]", "theme", "themeChoice"],
+    ["[data-shape-choice]", "shape", "shapeChoice"],
+    ["[data-sidebar-choice]", "sidebar", "sidebarChoice"],
+    ["[data-mascot-place]", "mascotPlace", "mascotPlace"],
+    ["[data-weight-choice]", "weight", "weightChoice"],
+    ["[data-snowfall-choice]", "snowfall", "snowfallChoice"],
+  ];
   const root = document.documentElement;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const $ = (selector) => document.querySelector(selector);
@@ -33,6 +41,7 @@
       contrast: choice(input.contrast, ["normal", "high"], "normal"),
       motion: typeof input.motion === "boolean" ? input.motion : true,
       holiday: typeof input.holiday === "boolean" ? input.holiday : true,
+      snowfall: choice(input.snowfall, ["off", "light", "normal", "heavy"], DEFAULTS.snowfall),
       glow: typeof input.glow === "boolean" ? input.glow : true,
       mascot: typeof input.mascot === "boolean" ? input.mascot : true,
       mascotPlace: choice(input.mascotPlace, ["sidebar", "floating"], "sidebar"),
@@ -88,6 +97,7 @@
     root.style.setProperty("--font", FONTS[settings.font]);
     root.dataset.uiMotion = motionEnabled() ? "on" : "off";
     root.dataset.uiHoliday = settings.holiday ? "on" : "off";
+    root.dataset.uiSnowfall = settings.snowfall;
     root.dataset.uiGlow = settings.glow ? "on" : "off";
     root.dataset.uiMascotPlace = settings.mascotPlace;
     root.style.setProperty("--ui-scale", String(settings.scale / 100));
@@ -124,13 +134,7 @@
   }
 
   function syncControls() {
-    for (const [selector, key, attribute] of [
-      ["[data-theme-choice]", "theme", "themeChoice"],
-      ["[data-shape-choice]", "shape", "shapeChoice"],
-      ["[data-sidebar-choice]", "sidebar", "sidebarChoice"],
-      ["[data-mascot-place]", "mascotPlace", "mascotPlace"],
-      ["[data-weight-choice]", "weight", "weightChoice"],
-    ]) {
+    for (const [selector, key, attribute] of CHOICES) {
       $$(selector).forEach((button) => {
         const active = button.dataset[attribute] === settings[key];
         button.classList.toggle("active", active);
@@ -251,7 +255,8 @@
   }
 
   function mount() {
-    if (mounted) return;
+    // The shortcut window shares the skin but has no mascot or settings panel.
+    if (mounted || !$("#mascot-pet")) return;
     mounted = true;
     $("#mascot-pet").innerHTML = CROCODILE;
     $("#mascot-preview").innerHTML = CROCODILE;
@@ -259,7 +264,7 @@
     applyOrder();
     syncControls();
     document.addEventListener("click", (event) => {
-      for (const [selector, key, attribute] of [["[data-theme-choice]", "theme", "themeChoice"], ["[data-shape-choice]", "shape", "shapeChoice"], ["[data-sidebar-choice]", "sidebar", "sidebarChoice"], ["[data-mascot-place]", "mascotPlace", "mascotPlace"], ["[data-weight-choice]", "weight", "weightChoice"]]) {
+      for (const [selector, key, attribute] of CHOICES) {
         const button = event.target.closest(selector);
         if (button) update({ [key]: button.dataset[attribute] });
       }
@@ -272,7 +277,7 @@
       if (key === "reactions" || key === "mascot") settle();
     });
     $("#reset-appearance").addEventListener("click", () => {
-      update({ theme: DEFAULTS.theme, scale: DEFAULTS.scale, shape: DEFAULTS.shape, font: DEFAULTS.font, weight: DEFAULTS.weight, contrast: DEFAULTS.contrast, motion: DEFAULTS.motion, glow: DEFAULTS.glow });
+      update({ theme: DEFAULTS.theme, scale: DEFAULTS.scale, shape: DEFAULTS.shape, font: DEFAULTS.font, weight: DEFAULTS.weight, contrast: DEFAULTS.contrast, motion: DEFAULTS.motion, glow: DEFAULTS.glow, snowfall: DEFAULTS.snowfall });
       $("[data-accent='mint']").click();
     });
     $("#reset-module-order").addEventListener("click", () => update({ order: MODULES }));

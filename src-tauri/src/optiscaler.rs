@@ -19,6 +19,8 @@ use walkdir::WalkDir;
 static INSTALL_CANCELLED: AtomicBool = AtomicBool::new(false);
 const STREAMLINE_ARCHIVE_URL: &str =
     "https://github.com/LeoBanned/crocodile-gena-studio-releases/releases/download/optiscaler-assets/streamline.zip";
+const LIBXESS_FG_ARCHIVE_URL: &str =
+    "https://github.com/LeoBanned/crocodile-gena-studio-releases/releases/download/optiscaler-assets/libxess_fg.zip";
 const EMBEDDED_OPTIPATCHER_ASI: &[u8] = include_bytes!("../resources/optiscaler/OptiPatcher.asi");
 const OPTIPATCHER_ASI_NAME: &str = "OptiPatcher.asi";
 const PARALLEL_WORKERS: usize = 8;
@@ -84,6 +86,9 @@ Dxgi=auto
 OverlayMenu=true
 ShortcutKey=0x2D
 ShowFps=false
+
+[Log]
+LogToFile=false
 "#;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +140,8 @@ pub(crate) struct OptiConfig {
     pub fg_nvgx: String,
     #[serde(default)]
     pub load_asi_plugins: bool,
+    #[serde(default)]
+    pub log_to_file: bool,
 }
 
 fn default_auto() -> String {
@@ -164,6 +171,7 @@ impl Default for OptiConfig {
             fg_output: "auto".to_string(),
             fg_nvgx: "auto".to_string(),
             load_asi_plugins: false,
+            log_to_file: false,
         }
     }
 }
@@ -200,6 +208,7 @@ pub(crate) struct OptiInspectResult {
     pub exes: Vec<OptiExeCandidate>,
     pub selected_exe: Option<String>,
     pub detected_upscalers: Vec<String>,
+    pub is_vulkan: bool,
     pub installed: bool,
     pub managed: bool,
     pub installed_version: Option<String>,
@@ -208,6 +217,9 @@ pub(crate) struct OptiInspectResult {
     pub fg_plugins_installed: bool,
     pub mfg_unlocker_installed: bool,
     pub mfg_unlocker_version: Option<String>,
+    pub xefg_installed: bool,
+    pub xefg_version: Option<String>,
+    pub xefg_dll_name: Option<String>,
     pub config: OptiConfig,
     pub raw_ini: String,
 }
@@ -305,8 +317,12 @@ pub(crate) struct OptiGameBadge {
     pub game_dir: String,
     pub installed: bool,
     pub version: Option<String>,
+    pub channel: Option<String>,
     pub proxy_dll: Option<String>,
+    pub mfg_version: Option<String>,
+    pub xefg_version: Option<String>,
     pub upscalers: Vec<String>,
+    pub is_vulkan: bool,
 }
 
 #[derive(Deserialize)]
@@ -674,14 +690,21 @@ fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
     let mut has_xess = false;
 
     for entry in WalkDir::new(game_dir)
-        .max_depth(6)
+        .max_depth(9)
         .into_iter()
         .filter_entry(|e| {
             if !e.file_type().is_dir() {
                 return true;
             }
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-            // Do not skip "engine" when scanning for upscaler DLLs (UE plugins can sit under Engine/Plugins)
+            // Skip heavy non-binary asset folders so depth-9 scans stay instant
+            if matches!(
+                name.as_str(),
+                "content" | "paks" | "movies" | "saved" | "localization" | "audio" | "sound" | "textures"
+            ) {
+                return false;
+            }
+            // Do not skip "engine" when scanning for upscaler DLLs (UE plugins sit under Engine/Plugins/...)
             name == "engine" || !is_skipped_dir(&name)
         })
         .flatten()
@@ -722,6 +745,207 @@ fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
 
 fn detect_upscalers(game_dir: &Path) -> Vec<String> {
     detect_upscaler_tags(game_dir)
+}
+
+fn read_u16_le(buf: &[u8], off: usize) -> Option<u16> {
+    let b = buf.get(off..off + 2)?;
+    Some(u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn read_u32_le(buf: &[u8], off: usize) -> Option<u32> {
+    let b = buf.get(off..off + 4)?;
+    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// Reads the PE Import Directory of an executable (fast, only touches headers + import directory)
+/// and returns true if it imports `vulkan-1.dll` without importing `d3d12.dll` / `d3d11.dll` / `d3d9.dll`.
+fn pe_imports_vulkan_only(exe_path: &Path) -> bool {
+    use std::io::{Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(exe_path) else {
+        return false;
+    };
+    let mut header = vec![0u8; 4096];
+    let Ok(n) = file.read(&mut header) else {
+        return false;
+    };
+    header.truncate(n);
+    if header.len() < 0x40 || &header[0..2] != b"MZ" {
+        return false;
+    }
+    let Some(pe_off) = read_u32_le(&header, 0x3C).map(|v| v as usize) else {
+        return false;
+    };
+    if header.get(pe_off..pe_off + 4) != Some(b"PE\0\0") {
+        return false;
+    }
+    let Some(num_sections) = read_u16_le(&header, pe_off + 6).map(|v| v as usize) else {
+        return false;
+    };
+    let Some(opt_size) = read_u16_le(&header, pe_off + 20).map(|v| v as usize) else {
+        return false;
+    };
+    let opt_off = pe_off + 24;
+    let Some(magic) = read_u16_le(&header, opt_off) else {
+        return false;
+    };
+    // PE32 (0x10B) data dir at opt_off + 96, PE32+ (0x20B) at opt_off + 112.
+    // Import Table is DataDirectory[1] (offset + 8).
+    let dd_off = match magic {
+        0x10B => opt_off + 96,
+        0x20B => opt_off + 112,
+        _ => return false,
+    };
+    let Some(import_rva) = read_u32_le(&header, dd_off + 8) else {
+        return false;
+    };
+    if import_rva == 0 {
+        return false;
+    }
+
+    let sec_off = opt_off + opt_size;
+    let sec_end = sec_off.saturating_add(num_sections.saturating_mul(40));
+    if sec_end > header.len() {
+        if file.seek(SeekFrom::Start(0)).is_err() {
+            return false;
+        }
+        header.resize(sec_end.min(65536), 0);
+        if file.read(&mut header).is_err() {
+            return false;
+        }
+    }
+
+    let mut sections: Vec<(u32, u32, u32)> = Vec::with_capacity(num_sections);
+    for i in 0..num_sections {
+        let off = sec_off + i * 40;
+        let (Some(vsize), Some(vaddr), Some(rsize), Some(rptr)) = (
+            read_u32_le(&header, off + 8),
+            read_u32_le(&header, off + 12),
+            read_u32_le(&header, off + 16),
+            read_u32_le(&header, off + 20),
+        ) else {
+            break;
+        };
+        let span = vsize.max(rsize);
+        sections.push((vaddr, span, rptr));
+    }
+
+    let rva_to_offset = |rva: u32| -> Option<u64> {
+        for &(vaddr, span, rptr) in &sections {
+            if rva >= vaddr && rva < vaddr.saturating_add(span) {
+                return Some((rptr as u64) + (rva - vaddr) as u64);
+            }
+        }
+        None
+    };
+
+    let Some(import_file_off) = rva_to_offset(import_rva) else {
+        return false;
+    };
+    if file.seek(SeekFrom::Start(import_file_off)).is_err() {
+        return false;
+    }
+    let mut desc_buf = vec![0u8; 4096];
+    let Ok(dn) = file.read(&mut desc_buf) else {
+        return false;
+    };
+    desc_buf.truncate(dn);
+
+    let mut imports_vulkan = false;
+    let mut imports_dx = false;
+    let mut name_buf = [0u8; 64];
+
+    for idx in 0..(desc_buf.len() / 20) {
+        let base = idx * 20;
+        let Some(name_rva) = read_u32_le(&desc_buf, base + 12) else {
+            break;
+        };
+        let Some(first_thunk) = read_u32_le(&desc_buf, base + 16) else {
+            break;
+        };
+        if name_rva == 0 && first_thunk == 0 {
+            break;
+        }
+        if name_rva == 0 {
+            continue;
+        }
+        let Some(name_off) = rva_to_offset(name_rva) else {
+            continue;
+        };
+        if file.seek(SeekFrom::Start(name_off)).is_err() {
+            continue;
+        }
+        let Ok(rn) = file.read(&mut name_buf) else {
+            continue;
+        };
+        let nul = name_buf[..rn].iter().position(|&b| b == 0).unwrap_or(rn);
+        let dll = String::from_utf8_lossy(&name_buf[..nul]).to_ascii_lowercase();
+        if dll == "vulkan-1.dll" {
+            imports_vulkan = true;
+        } else if matches!(dll.as_str(), "d3d12.dll" | "d3d11.dll" | "d3d9.dll") {
+            imports_dx = true;
+        }
+    }
+
+    imports_vulkan && !imports_dx
+}
+
+fn detect_vulkan_game(game_dir: &Path, selected_exe: Option<&Path>) -> bool {
+    if let Some(exe) = selected_exe {
+        if let Some(name) = exe.file_name().and_then(|n| n.to_str()) {
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("vulkan") || lower.ends_with("_vk.exe") || lower.ends_with("x64vk.exe") {
+                return true;
+            }
+        }
+        if pe_imports_vulkan_only(exe) {
+            return true;
+        }
+    }
+
+    if !game_dir.is_dir() {
+        return false;
+    }
+    for entry in WalkDir::new(game_dir)
+        .max_depth(4)
+        .into_iter()
+        .filter_entry(|e| {
+            if !e.file_type().is_dir() {
+                return true;
+            }
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            name != "optiscaler"
+                && !is_skipped_dir(&name)
+                && !matches!(
+                    name.as_str(),
+                    "content" | "paks" | "movies" | "saved" | "localization" | "audio" | "sound" | "textures"
+                )
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if lower == "vulkan-1.dll"
+            || lower == "sl.vk.dll"
+            || lower == "vk_swiftshader.dll"
+            || lower.starts_with("ffx_backend_vk")
+            || lower.starts_with("vklayer_")
+            || (lower.ends_with(".exe")
+                && (lower.contains("vulkan") || lower.ends_with("_vk.exe") || lower.ends_with("x64vk.exe")))
+        {
+            return true;
+        }
+        if lower.ends_with(".exe")
+            && !SKIP_EXE_PREFIXES.iter().any(|p| lower.starts_with(p))
+            && entry.metadata().map(|m| m.len() >= 256 * 1024).unwrap_or(false)
+            && pe_imports_vulkan_only(entry.path())
+        {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn existing_foreign_proxies(dir: &Path, manifest: Option<&OptiManifest>) -> Vec<String> {
@@ -795,6 +1019,9 @@ pub(crate) fn parse_optiscaler_ini(content: &str) -> OptiConfig {
             ("plugins", "loadasiplugins") => {
                 config.load_asi_plugins = value.eq_ignore_ascii_case("true");
             }
+            ("log", "logtofile") => {
+                config.log_to_file = value.eq_ignore_ascii_case("true");
+            }
             _ => {}
         }
     }
@@ -858,6 +1085,13 @@ pub(crate) fn patch_optiscaler_ini(base_content: &str, config: &OptiConfig) -> S
     if config.load_asi_plugins {
         desired.insert("Plugins", vec![("LoadAsiPlugins", "true".to_string())]);
     }
+    desired.insert(
+        "Log",
+        vec![(
+            "LogToFile",
+            if config.log_to_file { "true" } else { "false" }.to_string(),
+        )],
+    );
     desired.insert(
         "Menu",
         vec![
@@ -1060,6 +1294,8 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
     let selected = exes.first().cloned();
     let engine = detect_engine(&game_dir, &exes);
     let detected_upscalers = detect_upscalers(&game_dir);
+    let selected_exe_path = selected.as_ref().map(|s| PathBuf::from(&s.path));
+    let is_vulkan = detect_vulkan_game(&game_dir, selected_exe_path.as_deref());
 
     let active_dir = selected
         .as_ref()
@@ -1102,6 +1338,39 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
         || active_dir.join("dlssg_to_fsr3_amd_is_better.dll").is_file()
         || active_dir.join("dlss-enabler-headless.dll").is_file();
 
+    let xefg_dir = active_dir
+        .join("optiscaler")
+        .join("custom")
+        .join("FakeMichau")
+        .join("dlssg");
+    let xefg_dll_name = if xefg_dir.is_dir() {
+        fs::read_dir(&xefg_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find_map(|e| {
+                let p = e.path();
+                if p.is_file() && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
+                    p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string())
+                } else {
+                    None
+                }
+            })
+    } else {
+        None
+    };
+    let xefg_installed = xefg_dll_name.is_some();
+    let fg_plugins_installed = fg_plugins_installed || xefg_installed;
+    let xefg_version = if xefg_installed {
+        fs::read_to_string(xefg_dir.join(".xefg-version"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
     let game_name = game_dir
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -1114,6 +1383,7 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
         selected_exe: selected.map(|s| s.path),
         exes,
         detected_upscalers,
+        is_vulkan,
         installed,
         managed: manifest.is_some(),
         installed_version: manifest.as_ref().map(|m| m.version.clone()),
@@ -1122,9 +1392,50 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
         fg_plugins_installed,
         mfg_unlocker_installed,
         mfg_unlocker_version,
+        xefg_installed,
+        xefg_version,
+        xefg_dll_name,
         config,
         raw_ini,
     })
+}
+
+fn read_addon_versions_in_dir(install_dir: &Path) -> (Option<String>, Option<String>) {
+    let plugins_dir = install_dir.join("optiscaler").join("plugins");
+    let mfg_version = if plugins_dir.join("MFGUnlocker.asi").is_file() {
+        fs::read_to_string(plugins_dir.join(".mfg-unlocker-version"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    let xefg_dir = install_dir
+        .join("optiscaler")
+        .join("custom")
+        .join("FakeMichau")
+        .join("dlssg");
+    let has_xefg_dll = xefg_dir.is_dir()
+        && fs::read_dir(&xefg_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                let p = e.path();
+                p.is_file() && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+            });
+    let xefg_version = if has_xefg_dll {
+        fs::read_to_string(xefg_dir.join(".xefg-version"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    (mfg_version, xefg_version)
 }
 
 fn scan_badges_impl(game_dirs: &[String]) -> Vec<OptiGameBadge> {
@@ -1132,13 +1443,14 @@ fn scan_badges_impl(game_dirs: &[String]) -> Vec<OptiGameBadge> {
         .iter()
         .map(|dir_str| {
             let root = Path::new(dir_str);
-            let mut found_manifest: Option<OptiManifest> = None;
-            let mut found_unmanaged = false;
+            let mut found_manifest: Option<(OptiManifest, PathBuf)> = None;
+            let mut found_unmanaged_dir: Option<PathBuf> = None;
             let upscalers = if root.is_dir() {
                 detect_upscaler_tags(root)
             } else {
                 Vec::new()
             };
+            let is_vulkan = detect_vulkan_game(root, None);
             if root.is_dir() {
                 for entry in WalkDir::new(root)
                     .max_depth(5)
@@ -1155,30 +1467,53 @@ fn scan_badges_impl(game_dirs: &[String]) -> Vec<OptiGameBadge> {
                     if name.eq_ignore_ascii_case(MANIFEST_FILE) {
                         if let Ok(text) = fs::read_to_string(entry.path()) {
                             if let Ok(m) = serde_json::from_str::<OptiManifest>(&text) {
-                                found_manifest = Some(m);
+                                let dir = entry.path().parent().unwrap_or(root).to_path_buf();
+                                found_manifest = Some((m, dir));
                                 break;
                             }
                         }
-                    } else if name.eq_ignore_ascii_case(INI_FILE) {
-                        found_unmanaged = true;
+                    } else if name.eq_ignore_ascii_case(INI_FILE) && found_unmanaged_dir.is_none() {
+                        found_unmanaged_dir = Some(entry.path().parent().unwrap_or(root).to_path_buf());
                     }
                 }
             }
-            if let Some(m) = found_manifest {
+            if let Some((m, install_dir)) = found_manifest {
+                let (mfg_version, xefg_version) = read_addon_versions_in_dir(&install_dir);
                 OptiGameBadge {
                     game_dir: dir_str.clone(),
                     installed: true,
                     version: Some(m.version),
+                    channel: Some(m.channel),
                     proxy_dll: Some(m.proxy_dll),
+                    mfg_version,
+                    xefg_version,
                     upscalers,
+                    is_vulkan,
+                }
+            } else if let Some(install_dir) = found_unmanaged_dir {
+                let (mfg_version, xefg_version) = read_addon_versions_in_dir(&install_dir);
+                OptiGameBadge {
+                    game_dir: dir_str.clone(),
+                    installed: true,
+                    version: None,
+                    channel: None,
+                    proxy_dll: None,
+                    mfg_version,
+                    xefg_version,
+                    upscalers,
+                    is_vulkan,
                 }
             } else {
                 OptiGameBadge {
                     game_dir: dir_str.clone(),
-                    installed: found_unmanaged,
+                    installed: false,
                     version: None,
+                    channel: None,
                     proxy_dll: None,
+                    mfg_version: None,
+                    xefg_version: None,
                     upscalers,
+                    is_vulkan,
                 }
             }
         })
@@ -1572,6 +1907,67 @@ fn ensure_local_streamline_dir(base_dir: &Path, app: Option<&AppHandle>) -> Resu
     Ok(streamline_dir)
 }
 
+fn ensure_local_libxess_fg_file(base_dir: &Path, app: Option<&AppHandle>) -> Result<PathBuf, String> {
+    let opti_root = base_dir.join("optiscaler");
+    let cache_dir = opti_root.join("libxess_fg");
+    let cached_dll = cache_dir.join("libxess_fg.dll");
+    if cached_dll.is_file() {
+        return Ok(cached_dll);
+    }
+
+    fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("Не удалось создать папку кэша libxess_fg: {e}"))?;
+
+    let zip_path = opti_root.join("libxess_fg.zip");
+    if !zip_path.is_file() {
+        download_archive(LIBXESS_FG_ARCHIVE_URL, &zip_path, app, "libxess_fg.zip")?;
+    }
+
+    check_cancelled()?;
+    emit_progress(app, "extract", "Распаковка архива libxess_fg.zip…", 0, 0, 0.0);
+
+    let file = fs::File::open(&zip_path)
+        .map_err(|e| format!("Не удалось открыть архив libxess_fg.zip: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("Повреждённый архив libxess_fg.zip: {e}"))?;
+    let mut extracted = false;
+    for idx in 0..archive.len() {
+        check_cancelled()?;
+        let mut entry = archive
+            .by_index(idx)
+            .map_err(|e| format!("Ошибка чтения libxess_fg.zip: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(rel) = entry.enclosed_name().map(PathBuf::from) else {
+            continue;
+        };
+        if !is_safe_relative_path(&rel) {
+            continue;
+        }
+        let is_dll = rel
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"));
+        if !is_dll {
+            continue;
+        }
+        let mut out = Vec::new();
+        entry
+            .read_to_end(&mut out)
+            .map_err(|e| format!("Ошибка распаковки libxess_fg.zip: {e}"))?;
+        fs::write(&cached_dll, &out)
+            .map_err(|e| format!("Ошибка записи libxess_fg.dll: {e}"))?;
+        extracted = true;
+        break;
+    }
+
+    let _ = fs::remove_file(&zip_path);
+    if !extracted || !cached_dll.is_file() {
+        return Err("В архиве libxess_fg.zip не найден файл libxess_fg.dll".into());
+    }
+    Ok(cached_dll)
+}
+
 fn ensure_local_optipatcher_file(base_dir: &Path) -> Result<PathBuf, String> {
     let plugins_cache = base_dir.join("optiscaler").join("plugins");
     fs::create_dir_all(&plugins_cache)
@@ -1687,14 +2083,32 @@ fn should_skip_package_file(rel: &Path) -> bool {
     false
 }
 
-fn uninstall_in_dir(install_dir: &Path, logs: &mut Vec<String>) -> Result<bool, String> {
+fn is_fg_addon_rel_path(rel_str: &str) -> bool {
+    let lower = rel_str.replace('\\', "/").to_ascii_lowercase();
+    lower == "optiscaler/plugins/mfgunlocker.asi"
+        || lower == "optiscaler/plugins/.mfg-unlocker-version"
+        || lower.starts_with("optiscaler/custom/fakemichau/dlssg/")
+}
+
+fn uninstall_in_dir(
+    install_dir: &Path,
+    preserve_addons: bool,
+    logs: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
     let Some(manifest) = read_manifest(install_dir) else {
-        return Ok(false);
+        return Ok(Vec::new());
     };
 
+    let mut preserved = Vec::new();
     for rel_str in &manifest.installed_files {
         let rel = Path::new(rel_str);
         if !is_safe_relative_path(rel) {
+            continue;
+        }
+        if preserve_addons && is_fg_addon_rel_path(rel_str) {
+            if install_dir.join(rel).is_file() {
+                preserved.push(rel_str.clone());
+            }
             continue;
         }
         let target = install_dir.join(rel);
@@ -1726,6 +2140,9 @@ fn uninstall_in_dir(install_dir: &Path, logs: &mut Vec<String>) -> Result<bool, 
 
     // Clean up empty directories we created and backup/manifest files
     for rel_str in &manifest.installed_files {
+        if preserve_addons && is_fg_addon_rel_path(rel_str) {
+            continue;
+        }
         let mut cur = Path::new(rel_str).parent();
         while let Some(parent) = cur {
             if parent.as_os_str().is_empty() {
@@ -1742,12 +2159,26 @@ fn uninstall_in_dir(install_dir: &Path, logs: &mut Vec<String>) -> Result<bool, 
     if manifest_path.is_file() {
         let _ = fs::remove_file(&manifest_path);
     }
-    let log_file = install_dir.join("OptiScaler.log");
-    if log_file.is_file() {
-        let _ = fs::remove_file(&log_file);
+    if !preserve_addons {
+        let log_file = install_dir.join("OptiScaler.log");
+        if log_file.is_file() {
+            let _ = fs::remove_file(&log_file);
+        }
+        // Remove the entire optiscaler/ folder (including runtime logs/files created inside
+        // optiscaler/custom, optiscaler/plugins, etc.) unless an original game file was backed up there.
+        let had_optiscaler_backup = manifest.backed_up_files.iter().any(|f| {
+            f.replace('\\', "/")
+                .to_ascii_lowercase()
+                .starts_with("optiscaler/")
+        });
+        let optiscaler_dir = install_dir.join("optiscaler");
+        if !had_optiscaler_backup && optiscaler_dir.is_dir() {
+            let _ = fs::remove_dir_all(&optiscaler_dir);
+            logs.push("Удалена папка optiscaler\\".into());
+        }
     }
 
-    Ok(true)
+    Ok(preserved)
 }
 
 fn install_optiscaler_impl(
@@ -1822,10 +2253,11 @@ fn install_optiscaler_impl(
     // Preserve existing OptiScaler.ini if upgrading an existing installation
     let existing_ini_before_uninstall = fs::read_to_string(install_dir.join(INI_FILE)).ok();
 
-    // Cleanly remove previous managed installation first
+    // Cleanly remove previous managed installation first (preserving installed FG add-ons)
+    let mut preserved_addons = Vec::new();
     if read_manifest(&install_dir).is_some() {
         logs.push("Удаление предыдущей установленной версии OptiScaler…".into());
-        uninstall_in_dir(&install_dir, &mut logs)?;
+        preserved_addons = uninstall_in_dir(&install_dir, true, &mut logs)?;
     }
 
     let backup_root = install_dir.join(BACKUP_DIR);
@@ -2016,6 +2448,46 @@ fn install_optiscaler_impl(
         }
     }
 
+    // 6. Fetch (once) & install optiscaler/libxess_fg.dll, replacing any older copy in optiscaler/
+    let local_libxess_fg = ensure_local_libxess_fg_file(base_dir, app)?;
+    if local_libxess_fg.is_file() {
+        emit_progress(app, "install", "Установка libxess_fg.dll в optiscaler\\…", 0, 0, 0.0);
+        let rel = Path::new("optiscaler").join("libxess_fg.dll");
+        let rel_norm = "optiscaler/libxess_fg.dll".to_string();
+        let already_ours = installed_files
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case(&rel_norm));
+        if !already_ours {
+            backup_if_exists(
+                &install_dir,
+                &backup_root,
+                &rel,
+                &mut backed_up_files,
+                &mut logs,
+            )?;
+        }
+        let target = install_dir.join(&rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Не удалось создать папку {}: {e}", parent.display()))?;
+        }
+        fs::copy(&local_libxess_fg, &target)
+            .map_err(|e| format!("Не удалось скопировать optiscaler\\libxess_fg.dll: {e}"))?;
+        if !already_ours {
+            installed_files.push(rel_norm);
+        }
+        logs.push("Установлен/обновлён файл optiscaler\\libxess_fg.dll".into());
+    }
+
+    for rel_item in preserved_addons {
+        if !installed_files
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case(&rel_item))
+        {
+            installed_files.push(rel_item);
+        }
+    }
+
     // 4. Write manifest
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2088,7 +2560,8 @@ fn uninstall_optiscaler_impl(exe_path: &str) -> Result<OptiActionResult, String>
     };
 
     let mut logs = Vec::new();
-    if uninstall_in_dir(&install_dir, &mut logs)? {
+    if read_manifest(&install_dir).is_some() {
+        uninstall_in_dir(&install_dir, false, &mut logs)?;
         return Ok(OptiActionResult {
             success: true,
             message: "OptiScaler удалён, оригинальные файлы восстановлены".into(),
@@ -3009,6 +3482,2003 @@ pub(crate) async fn optiscaler_uninstall_mfg_unlocker(
         .map_err(|e| format!("Ошибка фоновой задачи: {e}"))?
 }
 
+fn xefg_releases_cache_path(base_dir: &Path) -> PathBuf {
+    base_dir
+        .join("optiscaler")
+        .join("cache")
+        .join("xefg-releases.json")
+}
+
+fn fetch_xefg_github_releases(base_dir: &Path) -> Result<Vec<OptiRelease>, String> {
+    let url = "https://api.github.com/repos/FakeMichau/dlssg-to-xefg/releases?per_page=15";
+    let client = http_client(15)?;
+    let response = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Не удалось получить релизы dlssg-to-xefg с GitHub: {e}"))?;
+    let mut bytes = Vec::new();
+    response
+        .take(MAX_RELEASE_JSON_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Ошибка чтения ответа GitHub: {e}"))?;
+    if bytes.len() > MAX_RELEASE_JSON_BYTES {
+        return Err("Ответ GitHub слишком большой".into());
+    }
+    let parsed: Vec<GitHubRelease> = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Некорректный JSON dlssg-to-xefg: {e}"))?;
+    let xefg_cache = base_dir.join("optiscaler").join("xefg");
+    let mut releases = Vec::new();
+    for item in parsed {
+        if item.draft {
+            continue;
+        }
+        let Some(asset) = item.assets.iter().find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            (lower.ends_with(".zip") || lower.ends_with(".7z"))
+                && !lower.contains("source")
+                && is_allowed_download_url(&a.browser_download_url)
+        }) else {
+            continue;
+        };
+        let cached = xefg_cache.join(sanitize_filename(&asset.name)).is_file();
+        releases.push(OptiRelease {
+            tag: item.tag_name.clone(),
+            name: item
+                .name
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| item.tag_name.clone()),
+            channel: "xefg".to_string(),
+            published_at: item.published_at.unwrap_or_default(),
+            prerelease: item.prerelease,
+            asset_name: asset.name.clone(),
+            download_url: asset.browser_download_url.clone(),
+            size: asset.size,
+            cached,
+        });
+    }
+    Ok(releases)
+}
+
+fn load_cached_xefg_releases(base_dir: &Path) -> Option<(Vec<OptiRelease>, bool)> {
+    let path = xefg_releases_cache_path(base_dir);
+    let meta = fs::metadata(&path).ok()?;
+    let fresh = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(15 * 60));
+    let content = fs::read_to_string(&path).ok()?;
+    let mut releases: Vec<OptiRelease> = serde_json::from_str(&content).ok()?;
+    let xefg_cache = base_dir.join("optiscaler").join("xefg");
+    for item in &mut releases {
+        item.cached = xefg_cache.join(sanitize_filename(&item.asset_name)).is_file();
+    }
+    Some((releases, fresh))
+}
+
+fn save_cached_xefg_releases(base_dir: &Path, releases: &[OptiRelease]) {
+    let path = xefg_releases_cache_path(base_dir);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+        if let Ok(mut temp) = tempfile::NamedTempFile::new_in(parent) {
+            if let Ok(json) = serde_json::to_vec_pretty(releases) {
+                if temp.write_all(&json).is_ok() {
+                    let _ = temp.persist(&path);
+                }
+            }
+        }
+    }
+}
+
+fn load_xefg_releases_impl(base_dir: &Path, refresh: bool) -> OptiReleasesResponse {
+    if !refresh {
+        if let Some((cached, fresh)) = load_cached_xefg_releases(base_dir) {
+            if fresh && !cached.is_empty() {
+                return OptiReleasesResponse {
+                    channel: "xefg".to_string(),
+                    releases: cached,
+                    source: "cache",
+                    stale: false,
+                    error: None,
+                };
+            }
+        }
+    }
+    match fetch_xefg_github_releases(base_dir) {
+        Ok(releases) => {
+            if !releases.is_empty() {
+                save_cached_xefg_releases(base_dir, &releases);
+            }
+            OptiReleasesResponse {
+                channel: "xefg".to_string(),
+                releases,
+                source: "github",
+                stale: false,
+                error: None,
+            }
+        }
+        Err(err) => {
+            if let Some((cached, _)) = load_cached_xefg_releases(base_dir) {
+                if !cached.is_empty() {
+                    return OptiReleasesResponse {
+                        channel: "xefg".to_string(),
+                        releases: cached,
+                        source: "cache",
+                        stale: true,
+                        error: Some(err),
+                    };
+                }
+            }
+            OptiReleasesResponse {
+                channel: "xefg".to_string(),
+                releases: Vec::new(),
+                source: "error",
+                stale: true,
+                error: Some(err),
+            }
+        }
+    }
+}
+
+fn fetch_latest_xefg_asset() -> Result<(String, String, String), String> {
+    let url = "https://api.github.com/repos/FakeMichau/dlssg-to-xefg/releases?per_page=5";
+    let client = http_client(15)?;
+    let response = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Не удалось получить релиз dlssg-to-xefg с GitHub: {e}"))?;
+    let mut bytes = Vec::new();
+    response
+        .take(MAX_RELEASE_JSON_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Ошибка чтения ответа GitHub: {e}"))?;
+    let releases: Vec<GitHubRelease> = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Некорректный JSON dlssg-to-xefg: {e}"))?;
+    for rel in releases {
+        if rel.draft {
+            continue;
+        }
+        if let Some(asset) = rel.assets.iter().find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            (lower.ends_with(".zip") || lower.ends_with(".7z"))
+                && !lower.contains("source")
+                && is_allowed_download_url(&a.browser_download_url)
+        }) {
+            return Ok((
+                rel.tag_name,
+                asset.name.clone(),
+                asset.browser_download_url.clone(),
+            ));
+        }
+    }
+    Err("Не найден архив релиза dlssg-to-xefg на GitHub".into())
+}
+
+fn install_xefg_from_archive(
+    install_dir: &Path,
+    archive_path: &Path,
+    version_label: &str,
+) -> Result<OptiActionResult, String> {
+    let staging = tempfile::tempdir()
+        .map_err(|e| format!("Не удалось создать временную папку распаковки: {e}"))?;
+    extract_archive(archive_path, staging.path())?;
+
+    let mut dll_paths: Vec<PathBuf> = Vec::new();
+    for entry in WalkDir::new(staging.path()).max_depth(6).into_iter().flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+        {
+            dll_paths.push(path.to_path_buf());
+        }
+    }
+    if dll_paths.is_empty() {
+        return Err("В архиве dlssg-to-xefg не найден файл DLL".into());
+    }
+
+    let target_dir = install_dir
+        .join("optiscaler")
+        .join("custom")
+        .join("FakeMichau")
+        .join("dlssg");
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Не удалось создать папку optiscaler\\custom\\FakeMichau\\dlssg: {e}"))?;
+
+    // Clean previous DLLs in target folder so updates don't leave stale files
+    if let Ok(entries) = fs::read_dir(&target_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+
+    let mut installed_rel_files = Vec::new();
+    let mut installed_names = Vec::new();
+    for src in &dll_paths {
+        let Some(name) = src.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let dest = target_dir.join(name);
+        fs::copy(src, &dest).map_err(|e| format!("Не удалось скопировать {name}: {e}"))?;
+        installed_rel_files.push(format!("optiscaler/custom/FakeMichau/dlssg/{name}"));
+        installed_names.push(name.to_string());
+    }
+
+    let ver_file = target_dir.join(".xefg-version");
+    let _ = fs::write(&ver_file, version_label.trim().as_bytes());
+    installed_rel_files.push("optiscaler/custom/FakeMichau/dlssg/.xefg-version".to_string());
+
+    if let Some(mut manifest) = read_manifest(install_dir) {
+        manifest.installed_files.retain(|f| {
+            !f.to_ascii_lowercase()
+                .starts_with("optiscaler/custom/fakemichau/dlssg/")
+        });
+        for rel_item in installed_rel_files {
+            manifest.installed_files.push(rel_item);
+        }
+        let _ = write_manifest(install_dir, &manifest);
+    }
+
+    let names_joined = installed_names.join(", ");
+    Ok(OptiActionResult {
+        success: true,
+        message: format!("dlssg-to-xefg {version_label} установлен ({names_joined})"),
+        logs: vec![format!(
+            "Установлен DLL: optiscaler\\custom\\FakeMichau\\dlssg\\{names_joined}"
+        )],
+    })
+}
+
+fn install_xefg_impl(
+    base_dir: &Path,
+    exe_path: &str,
+    version: Option<String>,
+    asset_name_opt: Option<String>,
+    download_url_opt: Option<String>,
+    app: Option<&AppHandle>,
+) -> Result<OptiActionResult, String> {
+    INSTALL_CANCELLED.store(false, Ordering::SeqCst);
+    let path = PathBuf::from(exe_path.trim());
+    let install_dir = if path.is_file() {
+        path.parent()
+            .ok_or("Не удалось определить папку установки")?
+            .to_path_buf()
+    } else if path.is_dir() {
+        path
+    } else {
+        return Err("Указанный путь игры не найден".into());
+    };
+
+    let xefg_cache = base_dir.join("optiscaler").join("xefg");
+    fs::create_dir_all(&xefg_cache)
+        .map_err(|e| format!("Не удалось создать папку кэша dlssg-to-xefg: {e}"))?;
+
+    let (tag, asset_name, url) = match (asset_name_opt, download_url_opt) {
+        (Some(an), Some(u)) if !an.trim().is_empty() && is_allowed_download_url(&u) => (
+            version
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| an.clone()),
+            an,
+            u,
+        ),
+        _ => {
+            emit_progress(app, "download", "Поиск последнего релиза dlssg-to-xefg…", 0, 0, 0.0);
+            match fetch_latest_xefg_asset() {
+                Ok(res) => res,
+                Err(err) => {
+                    let cached = fs::read_dir(&xefg_cache)
+                        .ok()
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path())
+                        .find(|p| {
+                            p.is_file()
+                                && p.file_name()
+                                    .and_then(|n| n.to_str())
+                                    .is_some_and(|n| n.to_ascii_lowercase().contains("dlssg-to-xefg"))
+                        });
+                    if let Some(local_zip) = cached {
+                        return install_xefg_from_archive(&install_dir, &local_zip, "(кэш)");
+                    }
+                    return Err(err);
+                }
+            }
+        }
+    };
+
+    let cached_zip = xefg_cache.join(sanitize_filename(&asset_name));
+    if !cached_zip.is_file() {
+        download_archive(&url, &cached_zip, app, &asset_name)?;
+    }
+    emit_progress(app, "install", format!("Установка dlssg-to-xefg ({tag})…"), 0, 0, 0.0);
+    install_xefg_from_archive(&install_dir, &cached_zip, &tag)
+}
+
+fn uninstall_xefg_impl(exe_path: &str) -> Result<OptiActionResult, String> {
+    let path = PathBuf::from(exe_path.trim());
+    let install_dir = if path.is_file() {
+        path.parent()
+            .ok_or("Не удалось определить папку установки")?
+            .to_path_buf()
+    } else if path.is_dir() {
+        path
+    } else {
+        return Err("Указанный путь игры не найден".into());
+    };
+
+    let custom_dir = install_dir.join("optiscaler").join("custom");
+    let author_dir = custom_dir.join("FakeMichau");
+    let target_dir = author_dir.join("dlssg");
+    if target_dir.is_dir() {
+        let _ = fs::remove_dir_all(&target_dir);
+    }
+    let _ = fs::remove_dir(&author_dir);
+    let _ = fs::remove_dir(&custom_dir);
+
+    if let Some(mut manifest) = read_manifest(&install_dir) {
+        manifest.installed_files.retain(|f| {
+            !f.to_ascii_lowercase()
+                .starts_with("optiscaler/custom/fakemichau/dlssg/")
+        });
+        let _ = write_manifest(&install_dir, &manifest);
+    }
+
+    Ok(OptiActionResult {
+        success: true,
+        message: "DLL dlssg-to-xefg удалён".into(),
+        logs: vec!["Удалена папка optiscaler\\custom\\FakeMichau\\dlssg".into()],
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn optiscaler_xefg_releases(
+    app: AppHandle,
+    refresh: bool,
+) -> Result<OptiReleasesResponse, String> {
+    let base_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Не удалось определить папку данных приложения: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || load_xefg_releases_impl(&base_dir, refresh))
+        .await
+        .map_err(|e| format!("Ошибка фоновой задачи: {e}"))
+}
+
+#[tauri::command]
+pub(crate) async fn optiscaler_install_xefg(
+    app: AppHandle,
+    exe_path: String,
+    version: Option<String>,
+    asset_name: Option<String>,
+    download_url: Option<String>,
+) -> Result<OptiActionResult, String> {
+    let base_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Не удалось определить папку данных приложения: {e}"))?;
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        install_xefg_impl(&base_dir, &exe_path, version, asset_name, download_url, Some(&app_handle))
+    })
+    .await
+    .map_err(|e| format!("Ошибка фоновой задачи: {e}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn optiscaler_uninstall_xefg(
+    exe_path: String,
+) -> Result<OptiActionResult, String> {
+    tauri::async_runtime::spawn_blocking(move || uninstall_xefg_impl(&exe_path))
+        .await
+        .map_err(|e| format!("Ошибка фоновой задачи: {e}"))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OptiCacheInfo {
+    pub bytes: u64,
+    pub files: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OptiClearCacheResult {
+    pub freed_bytes: u64,
+    pub freed_files: usize,
+    pub remaining_bytes: u64,
+    pub remaining_files: usize,
+}
+
+fn cache_info_impl(base_dir: &Path) -> OptiCacheInfo {
+    let root = base_dir.join("optiscaler");
+    if !root.is_dir() {
+        return OptiCacheInfo { bytes: 0, files: 0 };
+    }
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    for entry in WalkDir::new(&root).into_iter().flatten() {
+        if entry.file_type().is_file() {
+            files += 1;
+            if let Ok(meta) = entry.metadata() {
+                bytes = bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    OptiCacheInfo { bytes, files }
+}
+
+fn clear_cache_impl(base_dir: &Path) -> Result<OptiClearCacheResult, String> {
+    let root = base_dir.join("optiscaler");
+    let before = cache_info_impl(base_dir);
+    if !root.is_dir() {
+        return Ok(OptiClearCacheResult {
+            freed_bytes: 0,
+            freed_files: 0,
+            remaining_bytes: 0,
+            remaining_files: 0,
+        });
+    }
+    let entries = fs::read_dir(&root)
+        .map_err(|e| format!("Не удалось открыть папку кэша OptiScaler: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let res = if path.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        if let Err(e) = res {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("Не удалось очистить {}: {e}", path.display()));
+            }
+        }
+    }
+    let after = cache_info_impl(base_dir);
+    Ok(OptiClearCacheResult {
+        freed_bytes: before.bytes.saturating_sub(after.bytes),
+        freed_files: before.files.saturating_sub(after.files),
+        remaining_bytes: after.bytes,
+        remaining_files: after.files,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn optiscaler_cache_info(app: AppHandle) -> Result<OptiCacheInfo, String> {
+    let base_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Не удалось определить папку данных приложения: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || cache_info_impl(&base_dir))
+        .await
+        .map_err(|e| format!("Ошибка фоновой задачи: {e}"))
+}
+
+#[tauri::command]
+pub(crate) async fn optiscaler_clear_cache(
+    app: AppHandle,
+) -> Result<OptiClearCacheResult, String> {
+    let base_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Не удалось определить папку данных приложения: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || clear_cache_impl(&base_dir))
+        .await
+        .map_err(|e| format!("Ошибка фоновой задачи: {e}"))?
+}
+
+#[cfg(windows)]
+const CTX_MENU_KEY: &str = "CrocodileGenaOptiScaler";
+
+#[cfg(windows)]
+const CTX_HV_EXE_KEY: &str = "Software\\Classes\\*\\shell\\CrocodileGenaHypervisor";
+
+#[cfg(windows)]
+const CTX_HV_EXE_LEGACY_KEY: &str = "Software\\Classes\\exefile\\shell\\CrocodileGenaHypervisor";
+
+#[cfg(windows)]
+const CTX_SHORTCUT_ROOTS: &[&str] = &[
+    "Software\\Classes\\InternetShortcut\\shell\\CrocodileGenaShortcut",
+    "Software\\Classes\\lnkfile\\shell\\CrocodileGenaShortcut",
+];
+
+#[cfg(windows)]
+const CTX_MENU_ROOTS: &[(&str, &str)] = &[
+    ("Software\\Classes\\Directory\\Background\\shell", "%V"),
+    ("Software\\Classes\\Directory\\shell", "%1"),
+];
+
+const DEFAULT_CTX_ORDER: &[&str] = &[
+    "noFg",
+    "withFg",
+    "update",
+    "uninstall",
+    "hvAdd",
+    "backupSaves",
+    "openGameDir",
+];
+
+fn default_ctx_order() -> Vec<String> {
+    DEFAULT_CTX_ORDER.iter().map(|s| (*s).to_string()).collect()
+}
+
+fn normalize_ctx_order(input: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(DEFAULT_CTX_ORDER.len());
+    for item in input {
+        if DEFAULT_CTX_ORDER.contains(&item.as_str()) && !out.contains(item) {
+            out.push(item.clone());
+        }
+    }
+    for &def in DEFAULT_CTX_ORDER {
+        if !out.iter().any(|s| s == def) {
+            out.push(def.to_string());
+        }
+    }
+    out
+}
+
+fn ctx_action_to_suffix(action: &str) -> Option<&'static str> {
+    match action {
+        "noFg" => Some("no_fg"),
+        "withFg" => Some("with_fg"),
+        "update" => Some("update"),
+        "uninstall" => Some("uninstall"),
+        "hvAdd" => Some("hv_add"),
+        "backupSaves" => Some("backup_saves"),
+        "openGameDir" => Some("open_game_dir"),
+        _ => None,
+    }
+}
+
+fn ctx_suffix_to_action(suffix: &str) -> Option<&'static str> {
+    match suffix {
+        "no_fg" => Some("noFg"),
+        "with_fg" => Some("withFg"),
+        "update" => Some("update"),
+        "uninstall" => Some("uninstall"),
+        "hv_add" => Some("hvAdd"),
+        "backup_saves" => Some("backupSaves"),
+        "open_game_dir" => Some("openGameDir"),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OptiContextMenuConfig {
+    pub optiscaler_folder: bool,
+    pub hypervisor_exe: bool,
+    pub desktop_shortcuts: bool,
+    #[serde(default = "default_true")]
+    pub folder_no_fg: bool,
+    #[serde(default = "default_true")]
+    pub folder_with_fg: bool,
+    #[serde(default = "default_true")]
+    pub folder_update: bool,
+    #[serde(default = "default_true")]
+    pub folder_uninstall: bool,
+    #[serde(default = "default_true")]
+    pub shortcut_no_fg: bool,
+    #[serde(default = "default_true")]
+    pub shortcut_with_fg: bool,
+    #[serde(default = "default_true")]
+    pub shortcut_update: bool,
+    #[serde(default = "default_true")]
+    pub shortcut_uninstall: bool,
+    #[serde(default = "default_true")]
+    pub shortcut_hv_add: bool,
+    #[serde(default = "default_true")]
+    pub shortcut_backup_saves: bool,
+    #[serde(default = "default_true")]
+    pub shortcut_open_game_dir: bool,
+    #[serde(default = "default_ctx_order")]
+    pub item_order: Vec<String>,
+}
+
+impl Default for OptiContextMenuConfig {
+    fn default() -> Self {
+        Self {
+            optiscaler_folder: false,
+            hypervisor_exe: false,
+            desktop_shortcuts: false,
+            folder_no_fg: true,
+            folder_with_fg: true,
+            folder_update: true,
+            folder_uninstall: true,
+            shortcut_no_fg: true,
+            shortcut_with_fg: true,
+            shortcut_update: true,
+            shortcut_uninstall: true,
+            shortcut_hv_add: true,
+            shortcut_backup_saves: true,
+            shortcut_open_game_dir: true,
+            item_order: default_ctx_order(),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn read_submenu_actions(hkcu: &winreg::RegKey, base: &str) -> Vec<String> {
+    let Ok(shell) = hkcu.open_subkey(format!("{base}\\shell")) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = shell.enum_keys().filter_map(Result::ok).collect();
+    keys.sort();
+    let mut actions = Vec::new();
+    for key in keys {
+        // Strip leading "NN_" index prefix (e.g. "01_no_fg" -> "no_fg")
+        let suffix = key
+            .split_once('_')
+            .filter(|(prefix, _)| prefix.len() == 2 && prefix.chars().all(|c| c.is_ascii_digit()))
+            .map(|(_, rest)| rest)
+            .unwrap_or(key.as_str());
+        if let Some(act) = ctx_suffix_to_action(suffix) {
+            if !actions.iter().any(|a| a == act) {
+                actions.push(act.to_string());
+            }
+        }
+    }
+    actions
+}
+
+#[cfg(windows)]
+fn context_menu_config_impl() -> OptiContextMenuConfig {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let folder_base = format!("Software\\Classes\\Directory\\Background\\shell\\{CTX_MENU_KEY}");
+    let optiscaler_folder = hkcu.open_subkey(&folder_base).is_ok();
+    let hypervisor_exe = hkcu.open_subkey(CTX_HV_EXE_KEY).is_ok()
+        || hkcu.open_subkey(CTX_HV_EXE_LEGACY_KEY).is_ok();
+    let sc_root = CTX_SHORTCUT_ROOTS
+        .iter()
+        .find(|&&r| hkcu.open_subkey(r).is_ok())
+        .copied();
+    let desktop_shortcuts = sc_root.is_some();
+
+    let folder_actions = if optiscaler_folder {
+        read_submenu_actions(&hkcu, &folder_base)
+    } else {
+        Vec::new()
+    };
+    let sc_actions = sc_root
+        .map(|base| read_submenu_actions(&hkcu, base))
+        .unwrap_or_default();
+
+    let has = |list: &[String], act: &str| list.iter().any(|a| a == act);
+
+    let (folder_no_fg, folder_with_fg, folder_update, folder_uninstall) = if optiscaler_folder {
+        (
+            has(&folder_actions, "noFg"),
+            has(&folder_actions, "withFg"),
+            has(&folder_actions, "update"),
+            has(&folder_actions, "uninstall"),
+        )
+    } else {
+        (true, true, true, true)
+    };
+
+    let (
+        shortcut_no_fg,
+        shortcut_with_fg,
+        shortcut_update,
+        shortcut_uninstall,
+        shortcut_hv_add,
+        shortcut_backup_saves,
+        shortcut_open_game_dir,
+    ) = if desktop_shortcuts {
+        (
+            has(&sc_actions, "noFg"),
+            has(&sc_actions, "withFg"),
+            has(&sc_actions, "update"),
+            has(&sc_actions, "uninstall"),
+            has(&sc_actions, "hvAdd"),
+            has(&sc_actions, "backupSaves"),
+            has(&sc_actions, "openGameDir"),
+        )
+    } else {
+        (true, true, true, true, true, true, true)
+    };
+
+    let raw_order = if !sc_actions.is_empty() {
+        sc_actions
+    } else {
+        folder_actions
+    };
+    let item_order = normalize_ctx_order(&raw_order);
+
+    OptiContextMenuConfig {
+        optiscaler_folder,
+        hypervisor_exe,
+        desktop_shortcuts,
+        folder_no_fg,
+        folder_with_fg,
+        folder_update,
+        folder_uninstall,
+        shortcut_no_fg,
+        shortcut_with_fg,
+        shortcut_update,
+        shortcut_uninstall,
+        shortcut_hv_add,
+        shortcut_backup_saves,
+        shortcut_open_game_dir,
+        item_order,
+    }
+}
+
+#[cfg(not(windows))]
+fn context_menu_config_impl() -> OptiContextMenuConfig {
+    OptiContextMenuConfig::default()
+}
+
+#[cfg(windows)]
+fn delete_reg_tree_if_exists(hkcu: &winreg::RegKey, path: &str) -> Result<(), String> {
+    if let Err(e) = hkcu.delete_subkey_all(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!("Не удалось удалить пункт контекстного меню: {e}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn write_submenu(
+    hkcu: &winreg::RegKey,
+    base_path: &str,
+    title: &str,
+    icon_val: &str,
+    items: &[(String, &str, String, bool)],
+) -> Result<(), String> {
+    let _ = hkcu.delete_subkey_all(base_path);
+    let (parent, _) = hkcu
+        .create_subkey(base_path)
+        .map_err(|e| format!("Не удалось записать контекстное меню в реестр: {e}"))?;
+    let _ = parent.set_value("MUIVerb", &title);
+    let _ = parent.set_value("Icon", &icon_val);
+    let _ = parent.set_value("SubCommands", &"");
+
+    for (sub_id, label, cmd, separator_before) in items {
+        let sub_path = format!("{base_path}\\shell\\{sub_id}");
+        let (sub_key, _) = hkcu
+            .create_subkey(&sub_path)
+            .map_err(|e| format!("Не удалось создать подпункт меню: {e}"))?;
+        let _ = sub_key.set_value("MUIVerb", label);
+        let _ = sub_key.set_value("Icon", &icon_val);
+        if *separator_before {
+            let _ = sub_key.set_value("CommandFlags", &0x20u32);
+        }
+        let (cmd_key, _) = hkcu
+            .create_subkey(format!("{sub_path}\\command"))
+            .map_err(|e| format!("Не удалось записать команду меню: {e}"))?;
+        cmd_key
+            .set_value("", cmd)
+            .map_err(|e| format!("Не удалось сохранить команду меню: {e}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiContextMenuConfig, String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let exe_path = std::env::current_exe()
+        .map_err(|e| format!("Не удалось определить путь программы: {e}"))?;
+    let exe_str = display_path(&exe_path);
+    let icon_val = format!("{exe_str},0");
+    let order = normalize_ctx_order(&cfg.item_order);
+
+    // 1. Folder right-click submenu (OptiScaler)
+    let any_folder_item =
+        cfg.folder_no_fg || cfg.folder_with_fg || cfg.folder_update || cfg.folder_uninstall;
+    if cfg.optiscaler_folder && any_folder_item {
+        for (root, dir_arg) in CTX_MENU_ROOTS {
+            let base_path = format!("{root}\\{CTX_MENU_KEY}");
+            let mut items: Vec<(String, &str, String, bool)> = Vec::new();
+            for action in &order {
+                let (enabled, label, cmd) = match action.as_str() {
+                    "noFg" => (
+                        cfg.folder_no_fg,
+                        "Установить: БЕЗ FG",
+                        format!("\"{exe_str}\" --opti-preset no_fg --proxy auto --dir \"{dir_arg}\""),
+                    ),
+                    "withFg" => (
+                        cfg.folder_with_fg,
+                        "Установить: С FG",
+                        format!("\"{exe_str}\" --opti-preset with_fg --proxy auto --dir \"{dir_arg}\""),
+                    ),
+                    "update" => (
+                        cfg.folder_update,
+                        "Проверить и обновить OptiScaler / FG",
+                        format!("\"{exe_str}\" --opti-update --dir \"{dir_arg}\""),
+                    ),
+                    "uninstall" => (
+                        cfg.folder_uninstall,
+                        "Удалить OptiScaler и восстановить файлы",
+                        format!("\"{exe_str}\" --opti-uninstall --dir \"{dir_arg}\""),
+                    ),
+                    _ => continue,
+                };
+                if enabled {
+                    if let Some(suffix) = ctx_action_to_suffix(action) {
+                        let idx = items.len() + 1;
+                        items.push((format!("{idx:02}_{suffix}"), label, cmd, false));
+                    }
+                }
+            }
+            write_submenu(&hkcu, &base_path, "OptiScaler (Crocodile Gena)", &icon_val, &items)?;
+        }
+    } else {
+        for (root, _) in CTX_MENU_ROOTS {
+            delete_reg_tree_if_exists(&hkcu, &format!("{root}\\{CTX_MENU_KEY}"))?;
+        }
+    }
+
+    // 2. .exe right-click -> Add to Hypervisor (registered under *\shell with AppliesTo=.exe
+    // so Windows never leaks it onto .lnk shortcuts pointing to .exe files)
+    let _ = delete_reg_tree_if_exists(&hkcu, CTX_HV_EXE_LEGACY_KEY);
+    if cfg.hypervisor_exe {
+        let _ = hkcu.delete_subkey_all(CTX_HV_EXE_KEY);
+        let (hv_key, _) = hkcu
+            .create_subkey(CTX_HV_EXE_KEY)
+            .map_err(|e| format!("Не удалось записать пункт меню для .exe: {e}"))?;
+        let _ = hv_key.set_value("MUIVerb", &"Добавить в Гипервизор (Crocodile-HV)");
+        let _ = hv_key.set_value("Icon", &icon_val);
+        let _ = hv_key.set_value("AppliesTo", &"System.FileExtension:=\".exe\"");
+        let (hv_cmd_key, _) = hkcu
+            .create_subkey(format!("{CTX_HV_EXE_KEY}\\command"))
+            .map_err(|e| format!("Не удалось записать команду для .exe: {e}"))?;
+        hv_cmd_key
+            .set_value("", &format!("\"{exe_str}\" --hv-add-exe \"%1\""))
+            .map_err(|e| format!("Не удалось сохранить команду для .exe: {e}"))?;
+    } else {
+        delete_reg_tree_if_exists(&hkcu, CTX_HV_EXE_KEY)?;
+    }
+
+    // 3. Desktop game shortcuts (.url Steam & .lnk) -> Crocodile Gena Studio submenu
+    let any_shortcut_item = cfg.shortcut_no_fg
+        || cfg.shortcut_with_fg
+        || cfg.shortcut_update
+        || cfg.shortcut_uninstall
+        || cfg.shortcut_hv_add
+        || cfg.shortcut_backup_saves
+        || cfg.shortcut_open_game_dir;
+    if cfg.desktop_shortcuts && any_shortcut_item {
+        let mut items: Vec<(String, &str, String, bool)> = Vec::new();
+        for action in &order {
+            let (enabled, label, cmd) = match action.as_str() {
+                "noFg" => (
+                    cfg.shortcut_no_fg,
+                    "OptiScaler: БЕЗ FG",
+                    format!("\"{exe_str}\" --opti-preset no_fg --proxy auto --shortcut \"%1\""),
+                ),
+                "withFg" => (
+                    cfg.shortcut_with_fg,
+                    "OptiScaler: С FG",
+                    format!("\"{exe_str}\" --opti-preset with_fg --proxy auto --shortcut \"%1\""),
+                ),
+                "update" => (
+                    cfg.shortcut_update,
+                    "Проверить и обновить OptiScaler / FG",
+                    format!("\"{exe_str}\" --opti-update --shortcut \"%1\""),
+                ),
+                "uninstall" => (
+                    cfg.shortcut_uninstall,
+                    "Удалить OptiScaler и восстановить файлы",
+                    format!("\"{exe_str}\" --opti-uninstall --shortcut \"%1\""),
+                ),
+                "hvAdd" => (
+                    cfg.shortcut_hv_add,
+                    "Добавить в Гипервизор (Crocodile-HV)",
+                    format!("\"{exe_str}\" --hv-add-shortcut \"%1\""),
+                ),
+                "backupSaves" => (
+                    cfg.shortcut_backup_saves,
+                    "Сделать бэкап сейвов",
+                    format!("\"{exe_str}\" --backup-saves-shortcut \"%1\""),
+                ),
+                "openGameDir" => (
+                    cfg.shortcut_open_game_dir,
+                    "Открыть папку игры",
+                    format!("\"{exe_str}\" --open-game-dir \"%1\""),
+                ),
+                _ => continue,
+            };
+            if enabled {
+                if let Some(suffix) = ctx_action_to_suffix(action) {
+                    let idx = items.len() + 1;
+                    items.push((format!("{idx:02}_{suffix}"), label, cmd, false));
+                }
+            }
+        }
+        for root_path in CTX_SHORTCUT_ROOTS {
+            write_submenu(&hkcu, root_path, "Crocodile Gena Studio", &icon_val, &items)?;
+        }
+    } else {
+        for root_path in CTX_SHORTCUT_ROOTS {
+            delete_reg_tree_if_exists(&hkcu, root_path)?;
+        }
+    }
+
+    Ok(context_menu_config_impl())
+}
+
+#[cfg(not(windows))]
+fn set_context_menu_config_impl(_cfg: &OptiContextMenuConfig) -> Result<OptiContextMenuConfig, String> {
+    Err("Контекстное меню Проводника доступно только в Windows".into())
+}
+
+#[cfg(windows)]
+fn reg_icon_matches(hkcu: &winreg::RegKey, key_path: &str, expected_icon: &str) -> bool {
+    hkcu.open_subkey(key_path)
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("Icon").ok())
+        .is_some_and(|val| val.eq_ignore_ascii_case(expected_icon))
+}
+
+#[cfg(windows)]
+fn context_menu_needs_refresh(cfg: &OptiContextMenuConfig) -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let Ok(exe_path) = std::env::current_exe() else {
+        return false;
+    };
+    let expected_icon = format!("{},0", display_path(&exe_path));
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+
+    if cfg.optiscaler_folder {
+        for (root, _) in CTX_MENU_ROOTS {
+            let base = format!("{root}\\{CTX_MENU_KEY}");
+            if !reg_icon_matches(&hkcu, &base, &expected_icon) {
+                return true;
+            }
+        }
+    }
+
+    if cfg.hypervisor_exe {
+        if hkcu.open_subkey(CTX_HV_EXE_LEGACY_KEY).is_ok() {
+            return true;
+        }
+        let has_applies_to = hkcu
+            .open_subkey(CTX_HV_EXE_KEY)
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("AppliesTo").ok())
+            .is_some();
+        if !reg_icon_matches(&hkcu, CTX_HV_EXE_KEY, &expected_icon) || !has_applies_to {
+            return true;
+        }
+    }
+
+    if cfg.desktop_shortcuts {
+        for root in CTX_SHORTCUT_ROOTS {
+            if !reg_icon_matches(&hkcu, root, &expected_icon) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+#[cfg(not(windows))]
+fn context_menu_needs_refresh(_cfg: &OptiContextMenuConfig) -> bool {
+    false
+}
+
+pub(crate) fn refresh_context_menu_if_enabled() {
+    let cfg = context_menu_config_impl();
+    if (cfg.optiscaler_folder || cfg.hypervisor_exe || cfg.desktop_shortcuts)
+        && context_menu_needs_refresh(&cfg)
+    {
+        let _ = set_context_menu_config_impl(&cfg);
+    }
+}
+
+#[tauri::command]
+pub(crate) fn optiscaler_context_menu_config() -> OptiContextMenuConfig {
+    context_menu_config_impl()
+}
+
+#[tauri::command]
+pub(crate) fn optiscaler_set_context_menu_config(
+    config: OptiContextMenuConfig,
+) -> Result<OptiContextMenuConfig, String> {
+    set_context_menu_config_impl(&config)
+}
+
+#[tauri::command]
+pub(crate) fn optiscaler_context_menu_status() -> bool {
+    let cfg = context_menu_config_impl();
+    cfg.optiscaler_folder || cfg.hypervisor_exe || cfg.desktop_shortcuts
+}
+
+#[tauri::command]
+pub(crate) fn optiscaler_set_context_menu(enabled: bool) -> Result<bool, String> {
+    let cfg = OptiContextMenuConfig {
+        optiscaler_folder: enabled,
+        hypervisor_exe: enabled,
+        desktop_shortcuts: enabled,
+        ..OptiContextMenuConfig::default()
+    };
+    let next = set_context_menu_config_impl(&cfg)?;
+    Ok(next.optiscaler_folder || next.hypervisor_exe || next.desktop_shortcuts)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OptiQuickAction {
+    pub mode: String,
+    pub preset: Option<String>,
+    pub proxy: String,
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OptiQuickRow {
+    pub label: String,
+    pub value: String,
+    pub updated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OptiQuickResult {
+    pub success: bool,
+    pub badge: String,
+    pub title: String,
+    pub subtitle: String,
+    pub rows: Vec<OptiQuickRow>,
+    pub install_dir: Option<String>,
+    pub reveal_path: Option<String>,
+    pub error: Option<String>,
+}
+
+pub(crate) struct OptiQuickState(pub Mutex<Option<OptiQuickAction>>);
+
+/// Handles instant headless CLI actions (like `--open-game-dir`) without spinning up WebView2.
+/// Returns `true` if handled and the process should exit immediately; returns `false` to continue
+/// into normal or quick-window startup (e.g. to display an error in the styled mini-window).
+pub(crate) fn try_handle_instant_cli_action() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(pos) = args.iter().position(|a| a == "--open-game-dir") else {
+        return false;
+    };
+    let Some(raw) = args.get(pos + 1) else {
+        return false;
+    };
+    let Ok(resolved) = resolve_shortcut_if_needed(raw) else {
+        return false;
+    };
+    let target = Path::new(&resolved);
+    let folder = if target.is_file() {
+        target.parent().unwrap_or(target)
+    } else {
+        target
+    };
+    if !folder.is_dir() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(folder)
+            .creation_flags(0x08000000)
+            .spawn();
+        return true;
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub(crate) fn parse_cli_quick_action() -> Option<OptiQuickAction> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        return None;
+    }
+
+    let mut preset: Option<String> = None;
+    let mut proxy = "dxgi.dll".to_string();
+    let mut dir: Option<String> = None;
+    let mut shortcut: Option<String> = None;
+    let mut uninstall = false;
+    let mut update = false;
+    let mut hv_exe: Option<String> = None;
+    let mut hv_shortcut: Option<String> = None;
+    let mut backup_shortcut: Option<String> = None;
+    let mut open_game_dir: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--opti-preset" => {
+                if let Some(val) = args.get(i + 1) {
+                    preset = Some(val.clone());
+                    i += 1;
+                }
+            }
+            "--proxy" => {
+                if let Some(val) = args.get(i + 1) {
+                    proxy = val.clone();
+                    i += 1;
+                }
+            }
+            "--dir" => {
+                if let Some(val) = args.get(i + 1) {
+                    dir = Some(val.trim().trim_matches('"').to_string());
+                    i += 1;
+                }
+            }
+            "--shortcut" => {
+                if let Some(val) = args.get(i + 1) {
+                    shortcut = Some(val.trim().trim_matches('"').to_string());
+                    i += 1;
+                }
+            }
+            "--opti-uninstall" => {
+                uninstall = true;
+            }
+            "--opti-update" => {
+                update = true;
+            }
+            "--hv-add-exe" => {
+                if let Some(val) = args.get(i + 1) {
+                    hv_exe = Some(val.trim().trim_matches('"').to_string());
+                    i += 1;
+                }
+            }
+            "--hv-add-shortcut" => {
+                if let Some(val) = args.get(i + 1) {
+                    hv_shortcut = Some(val.trim().trim_matches('"').to_string());
+                    i += 1;
+                }
+            }
+            "--backup-saves-shortcut" => {
+                if let Some(val) = args.get(i + 1) {
+                    backup_shortcut = Some(val.trim().trim_matches('"').to_string());
+                    i += 1;
+                }
+            }
+            "--open-game-dir" => {
+                if let Some(val) = args.get(i + 1) {
+                    open_game_dir = Some(val.trim().trim_matches('"').to_string());
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    if let Some(exe) = hv_exe {
+        return Some(OptiQuickAction {
+            mode: "hv_add".to_string(),
+            preset: None,
+            proxy,
+            dir: exe,
+        });
+    }
+
+    if let Some(sc) = hv_shortcut {
+        return Some(OptiQuickAction {
+            mode: "hv_add_shortcut".to_string(),
+            preset: None,
+            proxy,
+            dir: sc,
+        });
+    }
+
+    if let Some(sc) = backup_shortcut {
+        return Some(OptiQuickAction {
+            mode: "backup_saves".to_string(),
+            preset: None,
+            proxy,
+            dir: sc,
+        });
+    }
+
+    if let Some(sc) = open_game_dir {
+        return Some(OptiQuickAction {
+            mode: "open_game_dir".to_string(),
+            preset: None,
+            proxy,
+            dir: sc,
+        });
+    }
+
+    if preset.is_none() && !uninstall && !update {
+        return None;
+    }
+
+    let target = shortcut.or(dir).unwrap_or_default();
+    Some(OptiQuickAction {
+        mode: if uninstall {
+            "uninstall".to_string()
+        } else if update {
+            "update".to_string()
+        } else {
+            "preset".to_string()
+        },
+        preset,
+        proxy,
+        dir: target,
+    })
+}
+
+fn parse_steam_url_appid(content: &str) -> Option<u64> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        for prefix in ["url=steam://rungameid/", "url=steam://launch/"] {
+            if let Some(rest) = lower.strip_prefix(prefix) {
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(id) = digits.parse::<u64>() {
+                    if id > 0 {
+                        return Some(id);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn resolve_lnk_target(lnk_path: &Path) -> Result<PathBuf, String> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows::{
+        core::{Interface, PCWSTR},
+        Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED, STGM_READ,
+        },
+        Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH},
+    };
+
+    let wide_path: Vec<u16> = lnk_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr.is_ok();
+        let result = (|| -> Result<PathBuf, String> {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| format!("Не удалось открыть ярлык: {e}"))?;
+            let persist: IPersistFile = link
+                .cast()
+                .map_err(|e| format!("Не удалось прочитать ярлык: {e}"))?;
+            persist
+                .Load(PCWSTR(wide_path.as_ptr()), STGM_READ)
+                .map_err(|e| format!("Не удалось загрузить файл ярлыка: {e}"))?;
+            let mut buf = [0u16; 1024];
+            link.GetPath(&mut buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+                .map_err(|e| format!("Не удалось получить путь из ярлыка: {e}"))?;
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let target = std::ffi::OsString::from_wide(&buf[..len]);
+            let target_path = PathBuf::from(target);
+            if target_path.as_os_str().is_empty() {
+                return Err("Ярлык не указывает на файл или папку игры.".into());
+            }
+            Ok(target_path)
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+fn resolve_lnk_target(_lnk_path: &Path) -> Result<PathBuf, String> {
+    Err("Чтение .lnk ярлыков доступно только в Windows".into())
+}
+
+/// Resolves a `.url` (Steam) or `.lnk` desktop shortcut into the underlying game folder or EXE path.
+fn resolve_shortcut_if_needed(raw_path: &str) -> Result<String, String> {
+    let trimmed = raw_path.trim().trim_matches('"');
+    let path = Path::new(trimmed);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if ext == "url" {
+        let content = fs::read_to_string(path)
+            .map_err(|e| format!("Не удалось прочитать ярлык .url: {e}"))?;
+        let appid = parse_steam_url_appid(&content).ok_or(
+            "Этот .url ярлык не связан с игрой Steam (не найдена ссылка steam://rungameid/...).",
+        )?;
+        let steam = crate::luatools::resolve_steam_path(None);
+        let scan = crate::steam_library::scan_libraries(steam.as_deref(), None)?;
+        let game = scan
+            .games
+            .into_iter()
+            .find(|g| g.appid == appid)
+            .ok_or_else(|| format!("Установленная игра Steam (AppID {appid}) не найдена в библиотеках."))?;
+        return Ok(game.game_dir);
+    }
+
+    if ext == "lnk" {
+        let target = resolve_lnk_target(path)?;
+        if !target.exists() {
+            return Err(format!("Цель ярлыка не найдена: {}", display_path(&target)));
+        }
+        return Ok(display_path(&target));
+    }
+
+    Ok(trimmed.to_string())
+}
+
+fn run_quick_preset(
+    base_dir: &Path,
+    dir: &str,
+    preset: &str,
+    proxy: &str,
+    app: Option<&AppHandle>,
+) -> Result<OptiQuickResult, String> {
+    if preset != "no_fg" && preset != "with_fg" {
+        return Err(format!("Неизвестный профиль: {preset}"));
+    }
+    emit_progress(app, "inspect", "Поиск исполняемого файла игры…", 0, 0, 0.0);
+    let inspected = inspect_game_impl(dir)?;
+    let exe_path = inspected
+        .selected_exe
+        .clone()
+        .ok_or("В выбранной папке не найден исполняемый файл игры (.exe).")?;
+
+    let (resolved_proxy, proxy_reason): (String, Option<&'static str>) =
+        if proxy.eq_ignore_ascii_case("auto") {
+            let selected_exe_obj = inspected
+                .exes
+                .iter()
+                .find(|e| e.path == exe_path)
+                .or_else(|| inspected.exes.first());
+            let foreign_dxgi = selected_exe_obj.is_some_and(|e| {
+                e.existing_proxies
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case("dxgi.dll"))
+            });
+            if inspected.is_vulkan {
+                ("winmm.dll".into(), Some("авто: Vulkan"))
+            } else if foreign_dxgi {
+                ("winmm.dll".into(), Some("авто: dxgi.dll занят"))
+            } else {
+                ("dxgi.dll".into(), Some("авто: DirectX"))
+            }
+        } else {
+            (proxy.to_string(), None)
+        };
+
+    emit_progress(app, "download", "Проверка последних релизов на GitHub…", 0, 0, 0.0);
+    let nightly_res = load_releases_impl(base_dir, "nightly", true);
+    let latest_opti = nightly_res
+        .releases
+        .first()
+        .cloned()
+        .ok_or("Не удалось получить последнюю Nightly-сборку OptiScaler с GitHub.")?;
+
+    let mfg_res = load_mfg_releases_impl(base_dir, true);
+    let latest_mfg = mfg_res.releases.first().cloned();
+
+    let xefg_res = load_xefg_releases_impl(base_dir, true);
+    let latest_xefg = xefg_res.releases.first().cloned();
+
+    let mut cfg = inspected.config.clone();
+    cfg.fg_input = if preset == "no_fg" {
+        "upscaler".into()
+    } else {
+        "nvngxfg".into()
+    };
+    cfg.fg_output = if preset == "no_fg" {
+        "dlssg".into()
+    } else {
+        "auto".into()
+    };
+    cfg.fg_nvgx = "MFGUnlocker".into();
+    cfg.load_asi_plugins = true;
+
+    let label = if preset == "no_fg" { "БЕЗ FG" } else { "С FG" };
+    emit_progress(
+        app,
+        "install",
+        format!("(1/3) Установка OptiScaler {}…", latest_opti.tag),
+        0,
+        0,
+        0.0,
+    );
+    let req = OptiInstallRequest {
+        exe_path: exe_path.clone(),
+        channel: "nightly".into(),
+        version: latest_opti.tag.clone(),
+        asset_name: Some(latest_opti.asset_name.clone()),
+        download_url: Some(latest_opti.download_url.clone()),
+        local_archive_path: None,
+        proxy_dll: resolved_proxy.clone(),
+        config: cfg.clone(),
+    };
+    install_optiscaler_impl(base_dir, &req, app)?;
+
+    emit_progress(app, "install", "(2/3) Установка MFG Unlocker…", 0, 0, 0.0);
+    install_mfg_unlocker_impl(
+        base_dir,
+        &exe_path,
+        latest_mfg.as_ref().map(|r| r.tag.clone()),
+        latest_mfg.as_ref().map(|r| r.asset_name.clone()),
+        latest_mfg.as_ref().map(|r| r.download_url.clone()),
+        app,
+    )?;
+
+    emit_progress(app, "install", "(3/3) Установка dlssg-to-xefg…", 0, 0, 0.0);
+    install_xefg_impl(
+        base_dir,
+        &exe_path,
+        latest_xefg.as_ref().map(|r| r.tag.clone()),
+        latest_xefg.as_ref().map(|r| r.asset_name.clone()),
+        latest_xefg.as_ref().map(|r| r.download_url.clone()),
+        app,
+    )?;
+
+    save_config_impl(&OptiSaveConfigRequest {
+        exe_path: exe_path.clone(),
+        config: Some(cfg),
+        raw_ini: None,
+    })?;
+
+    let install_dir = Path::new(&exe_path)
+        .parent()
+        .map(display_path)
+        .unwrap_or_else(|| dir.to_string());
+
+    let proxy_display = match proxy_reason {
+        Some(reason) => format!("{resolved_proxy} ({reason})"),
+        None => resolved_proxy.clone(),
+    };
+    let mut rows = vec![
+        OptiQuickRow {
+            label: "OptiScaler".into(),
+            value: latest_opti.tag,
+            updated: true,
+        },
+        OptiQuickRow {
+            label: "Proxy DLL".into(),
+            value: proxy_display,
+            updated: true,
+        },
+    ];
+    if let Some(m) = latest_mfg {
+        rows.push(OptiQuickRow {
+            label: "MFG Unlocker".into(),
+            value: m.tag,
+            updated: true,
+        });
+    }
+    if let Some(x) = latest_xefg {
+        rows.push(OptiQuickRow {
+            label: "dlssg-to-xefg".into(),
+            value: x.tag,
+            updated: true,
+        });
+    }
+
+    Ok(OptiQuickResult {
+        success: true,
+        badge: "OptiScaler".into(),
+        title: format!("Профиль «{label}» установлен"),
+        subtitle: "Все последние компоненты загружены и настроены.".into(),
+        rows,
+        install_dir: Some(install_dir),
+        reveal_path: None,
+        error: None,
+    })
+}
+
+fn run_quick_update(
+    base_dir: &Path,
+    dir: &str,
+    app: Option<&AppHandle>,
+) -> Result<OptiQuickResult, String> {
+    emit_progress(app, "inspect", "Проверка установленных версий…", 0, 0, 0.0);
+    let inspected = inspect_game_impl(dir)?;
+    if !inspected.installed {
+        return Err("OptiScaler в этой папке не установлен. Сначала выберите «Установить: БЕЗ FG» или «С FG».".into());
+    }
+    let exe_path = inspected
+        .selected_exe
+        .clone()
+        .ok_or("В выбранной папке не найден исполняемый файл игры (.exe).")?;
+    let install_dir = Path::new(&exe_path)
+        .parent()
+        .map(display_path)
+        .unwrap_or_else(|| dir.to_string());
+
+    emit_progress(app, "download", "Проверка обновлений на GitHub…", 0, 0, 0.0);
+    let nightly_res = load_releases_impl(base_dir, "nightly", true);
+    let latest_opti = nightly_res
+        .releases
+        .first()
+        .cloned()
+        .ok_or("Не удалось получить список релизов OptiScaler с GitHub.")?;
+    let latest_mfg = load_mfg_releases_impl(base_dir, true).releases.first().cloned();
+    let latest_xefg = load_xefg_releases_impl(base_dir, true).releases.first().cloned();
+
+    let cur_opti = inspected.installed_version.clone().unwrap_or_default();
+    let cur_mfg = inspected.mfg_unlocker_version.clone().unwrap_or_default();
+    let cur_xefg = inspected.xefg_version.clone().unwrap_or_default();
+
+    let need_opti = !cur_opti.is_empty() && !cur_opti.eq_ignore_ascii_case(&latest_opti.tag);
+    let need_mfg = inspected.mfg_unlocker_installed
+        && latest_mfg
+            .as_ref()
+            .is_some_and(|r| !cur_mfg.is_empty() && !cur_mfg.eq_ignore_ascii_case(&r.tag));
+    let need_xefg = inspected.xefg_installed
+        && latest_xefg
+            .as_ref()
+            .is_some_and(|r| !cur_xefg.is_empty() && !cur_xefg.eq_ignore_ascii_case(&r.tag));
+
+    let proxy = inspected
+        .installed_proxy
+        .clone()
+        .filter(|p| validate_proxy_name(p).is_ok())
+        .unwrap_or_else(|| {
+            if inspected.is_vulkan {
+                "winmm.dll".into()
+            } else {
+                "dxgi.dll".into()
+            }
+        });
+
+    if !need_opti && !need_mfg && !need_xefg {
+        let mut rows = vec![OptiQuickRow {
+            label: "OptiScaler".into(),
+            value: if cur_opti.is_empty() {
+                format!("установлен ({proxy})")
+            } else {
+                format!("{cur_opti} · актуально")
+            },
+            updated: false,
+        }];
+        if inspected.mfg_unlocker_installed {
+            rows.push(OptiQuickRow {
+                label: "MFG Unlocker".into(),
+                value: if cur_mfg.is_empty() {
+                    "установлен".into()
+                } else {
+                    format!("{cur_mfg} · актуально")
+                },
+                updated: false,
+            });
+        }
+        if inspected.xefg_installed {
+            rows.push(OptiQuickRow {
+                label: "dlssg-to-xefg".into(),
+                value: if cur_xefg.is_empty() {
+                    "установлен".into()
+                } else {
+                    format!("{cur_xefg} · актуально")
+                },
+                updated: false,
+            });
+        }
+        return Ok(OptiQuickResult {
+            success: true,
+            badge: "OptiScaler".into(),
+            title: "Обновлений нет — всё актуально".into(),
+            subtitle: "Установлены последние версии всех компонентов.".into(),
+            rows,
+            install_dir: Some(install_dir),
+            reveal_path: None,
+            error: None,
+        });
+    }
+
+    let mut cfg = inspected.config.clone();
+    cfg.load_asi_plugins = true;
+
+    if need_opti {
+        emit_progress(
+            app,
+            "install",
+            format!("Обновление OptiScaler: {cur_opti} → {}…", latest_opti.tag),
+            0,
+            0,
+            0.0,
+        );
+        install_optiscaler_impl(
+            base_dir,
+            &OptiInstallRequest {
+                exe_path: exe_path.clone(),
+                channel: "nightly".into(),
+                version: latest_opti.tag.clone(),
+                asset_name: Some(latest_opti.asset_name.clone()),
+                download_url: Some(latest_opti.download_url.clone()),
+                local_archive_path: None,
+                proxy_dll: proxy.clone(),
+                config: cfg.clone(),
+            },
+            app,
+        )?;
+    }
+
+    if need_mfg {
+        if let Some(m) = &latest_mfg {
+            emit_progress(
+                app,
+                "install",
+                format!("Обновление MFG Unlocker: {cur_mfg} → {}…", m.tag),
+                0,
+                0,
+                0.0,
+            );
+            install_mfg_unlocker_impl(
+                base_dir,
+                &exe_path,
+                Some(m.tag.clone()),
+                Some(m.asset_name.clone()),
+                Some(m.download_url.clone()),
+                app,
+            )?;
+        }
+    }
+
+    if need_xefg {
+        if let Some(x) = &latest_xefg {
+            emit_progress(
+                app,
+                "install",
+                format!("Обновление dlssg-to-xefg: {cur_xefg} → {}…", x.tag),
+                0,
+                0,
+                0.0,
+            );
+            install_xefg_impl(
+                base_dir,
+                &exe_path,
+                Some(x.tag.clone()),
+                Some(x.asset_name.clone()),
+                Some(x.download_url.clone()),
+                app,
+            )?;
+        }
+    }
+
+    if need_mfg || need_xefg {
+        save_config_impl(&OptiSaveConfigRequest {
+            exe_path: exe_path.clone(),
+            config: Some(cfg),
+            raw_ini: None,
+        })?;
+    }
+
+    let mut rows = vec![OptiQuickRow {
+        label: "OptiScaler".into(),
+        value: if need_opti {
+            format!("{cur_opti} → {}", latest_opti.tag)
+        } else {
+            format!("{cur_opti} · без изменений")
+        },
+        updated: need_opti,
+    }];
+    if inspected.mfg_unlocker_installed {
+        let new_tag = latest_mfg.as_ref().map(|r| r.tag.as_str()).unwrap_or(&cur_mfg);
+        rows.push(OptiQuickRow {
+            label: "MFG Unlocker".into(),
+            value: if need_mfg {
+                format!("{cur_mfg} → {new_tag}")
+            } else {
+                format!("{cur_mfg} · без изменений")
+            },
+            updated: need_mfg,
+        });
+    }
+    if inspected.xefg_installed {
+        let new_tag = latest_xefg.as_ref().map(|r| r.tag.as_str()).unwrap_or(&cur_xefg);
+        rows.push(OptiQuickRow {
+            label: "dlssg-to-xefg".into(),
+            value: if need_xefg {
+                format!("{cur_xefg} → {new_tag}")
+            } else {
+                format!("{cur_xefg} · без изменений")
+            },
+            updated: need_xefg,
+        });
+    }
+
+    Ok(OptiQuickResult {
+        success: true,
+        badge: "OptiScaler".into(),
+        title: "Обновления установлены!".into(),
+        subtitle: "Настройки FG (OptiScaler.ini) и Proxy DLL сохранены.".into(),
+        rows,
+        install_dir: Some(install_dir),
+        reveal_path: None,
+        error: None,
+    })
+}
+
+fn run_quick_uninstall(dir: &str, app: Option<&AppHandle>) -> Result<OptiQuickResult, String> {
+    emit_progress(app, "install", "Удаление OptiScaler и восстановление файлов…", 0, 0, 0.0);
+    let target = match inspect_game_impl(dir) {
+        Ok(inspected) => inspected.selected_exe.unwrap_or_else(|| dir.to_string()),
+        Err(_) => dir.to_string(),
+    };
+    let install_dir = Path::new(&target)
+        .parent()
+        .filter(|_| Path::new(&target).is_file())
+        .map(display_path)
+        .unwrap_or_else(|| dir.to_string());
+    let res = uninstall_optiscaler_impl(&target)?;
+    Ok(OptiQuickResult {
+        success: true,
+        badge: "OptiScaler".into(),
+        title: "OptiScaler удалён".into(),
+        subtitle: res.message,
+        rows: Vec::new(),
+        install_dir: Some(install_dir),
+        reveal_path: None,
+        error: None,
+    })
+}
+
+fn run_quick_hv_add(app: AppHandle, exe_path: &str) -> Result<OptiQuickResult, String> {
+    emit_progress(Some(&app), "install", "Добавление игры в Гипервизор и создание ярлыка…", 0, 0, 0.0);
+    let view = crate::hypervisor::add_game(app, exe_path.to_string(), None)?;
+    let added = view
+        .games
+        .iter()
+        .find(|g| view.selected_id.as_deref() == Some(g.id.as_str()))
+        .or_else(|| view.games.last());
+
+    let mut rows = Vec::new();
+    let mut dir_out = Path::new(exe_path).parent().map(display_path);
+    if let Some(g) = added {
+        rows.push(OptiQuickRow {
+            label: "Игра".into(),
+            value: g.name.clone(),
+            updated: true,
+        });
+        let shortcut_name = Path::new(&g.shortcut_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Ярлык на рабочем столе")
+            .to_string();
+        rows.push(OptiQuickRow {
+            label: "Ярлык".into(),
+            value: shortcut_name,
+            updated: true,
+        });
+        dir_out = Some(g.dir_path.clone());
+    }
+
+    Ok(OptiQuickResult {
+        success: true,
+        badge: "Гипервизор".into(),
+        title: "Игра добавлена в Гипервизор".into(),
+        subtitle: "Crocodile-HV.exe размещён рядом с игрой, ярлык создан на рабочем столе.".into(),
+        rows,
+        install_dir: dir_out,
+        reveal_path: None,
+        error: None,
+    })
+}
+
+fn format_bytes_short(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.2} МБ", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{} КБ", (bytes / 1024).max(1))
+    } else {
+        format!("{bytes} Б")
+    }
+}
+
+fn run_quick_backup_saves(
+    shortcut_path: &str,
+    app: Option<&AppHandle>,
+) -> Result<OptiQuickResult, String> {
+    emit_progress(app, "inspect", "Поиск папок сохранений игры…", 0, 0, 0.0);
+    let trimmed = shortcut_path.trim().trim_matches('"');
+    let path = Path::new(trimmed);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let fallback_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Game")
+        .trim()
+        .to_string();
+
+    let (game_name, appid, game_dir): (String, Option<u64>, Option<PathBuf>) = if ext == "url" {
+        let content = fs::read_to_string(path)
+            .map_err(|e| format!("Не удалось прочитать ярлык .url: {e}"))?;
+        let appid = parse_steam_url_appid(&content);
+        let mut resolved_name = fallback_name;
+        let mut resolved_dir = None;
+        if let Some(id) = appid {
+            let steam = crate::luatools::resolve_steam_path(None);
+            if let Ok(scan) = crate::steam_library::scan_libraries(steam.as_deref(), None) {
+                if let Some(game) = scan.games.into_iter().find(|g| g.appid == id) {
+                    if !game.name.trim().is_empty() {
+                        resolved_name = game.name;
+                    }
+                    resolved_dir = Some(PathBuf::from(game.game_dir));
+                }
+            }
+        }
+        (resolved_name, appid, resolved_dir)
+    } else if ext == "lnk" {
+        let target_dir = resolve_lnk_target(path).ok().map(|target| {
+            if target.is_file() {
+                target.parent().map(Path::to_path_buf).unwrap_or(target)
+            } else {
+                target
+            }
+        });
+        (fallback_name, None, target_dir)
+    } else if path.is_dir() {
+        (fallback_name, None, Some(path.to_path_buf()))
+    } else {
+        (
+            fallback_name,
+            None,
+            path.parent().map(Path::to_path_buf),
+        )
+    };
+
+    emit_progress(
+        app,
+        "install",
+        format!("Архивация сохранений «{game_name}»…"),
+        0,
+        0,
+        0.0,
+    );
+    let summary = crate::saves::backup_game_saves(&game_name, appid, game_dir.as_deref())?;
+    let archive_file_name = Path::new(&summary.archive_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("backup.zip")
+        .to_string();
+
+    let rows = vec![
+        OptiQuickRow {
+            label: "Игра".into(),
+            value: summary.game_name,
+            updated: true,
+        },
+        OptiQuickRow {
+            label: "Сохранения".into(),
+            value: format!(
+                "{} папк. · {} файл. ({})",
+                summary.folder_count,
+                summary.file_count,
+                format_bytes_short(summary.archive_bytes)
+            ),
+            updated: true,
+        },
+        OptiQuickRow {
+            label: "Архив".into(),
+            value: archive_file_name,
+            updated: false,
+        },
+    ];
+
+    Ok(OptiQuickResult {
+        success: true,
+        badge: "Сохранения".into(),
+        title: "Бэкап сейвов создан".into(),
+        subtitle: "Архив можно восстановить в 1 клик во вкладке «Сохранения» (хранится до 5 копий).".into(),
+        rows,
+        install_dir: Some(summary.backup_dir),
+        reveal_path: Some(summary.archive_path),
+        error: None,
+    })
+}
+
+#[tauri::command]
+pub(crate) fn optiscaler_get_quick_action(
+    state: tauri::State<'_, OptiQuickState>,
+) -> Option<OptiQuickAction> {
+    state.0.lock().ok().and_then(|g| g.clone())
+}
+
+#[tauri::command]
+pub(crate) async fn optiscaler_run_quick_action(
+    app: AppHandle,
+    state: tauri::State<'_, OptiQuickState>,
+) -> Result<OptiQuickResult, String> {
+    let action = state
+        .0
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .ok_or("Не переданы параметры быстрого действия")?;
+    if action.dir.trim().is_empty() {
+        return Err("Не передан путь к игре.".into());
+    }
+    let badge = if action.mode == "hv_add" || action.mode == "hv_add_shortcut" {
+        "Гипервизор".to_string()
+    } else if action.mode == "backup_saves" {
+        "Сохранения".to_string()
+    } else {
+        "OptiScaler".to_string()
+    };
+    let base_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Не удалось определить папку данных приложения: {e}"))?;
+    let app_handle = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        if action.mode == "backup_saves" {
+            return run_quick_backup_saves(&action.dir, Some(&app_handle));
+        }
+        let resolved_target = resolve_shortcut_if_needed(&action.dir)?;
+        if action.mode == "open_game_dir" {
+            return Err("Не удалось открыть папку игры.".into());
+        }
+        match action.mode.as_str() {
+            "uninstall" => run_quick_uninstall(&resolved_target, Some(&app_handle)),
+            "update" => run_quick_update(&base_dir, &resolved_target, Some(&app_handle)),
+            "hv_add" => run_quick_hv_add(app_handle, &resolved_target),
+            "hv_add_shortcut" => {
+                let path = Path::new(&resolved_target);
+                let exe_str = if path.is_file()
+                    && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                {
+                    resolved_target
+                } else {
+                    let inspected = inspect_game_impl(&resolved_target)?;
+                    inspected
+                        .selected_exe
+                        .ok_or("Не удалось найти исполняемый файл игры (.exe) по этому ярлыку.")?
+                };
+                run_quick_hv_add(app_handle, &exe_str)
+            }
+            _ => {
+                let preset = action.preset.as_deref().unwrap_or("no_fg");
+                run_quick_preset(&base_dir, &resolved_target, preset, &action.proxy, Some(&app_handle))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Ошибка фоновой задачи: {e}"))?;
+
+    match res {
+        Ok(ok) => Ok(ok),
+        Err(err) => Ok(OptiQuickResult {
+            success: false,
+            badge,
+            title: "Не удалось выполнить операцию".into(),
+            subtitle: String::new(),
+            rows: Vec::new(),
+            install_dir: None,
+            reveal_path: None,
+            error: Some(err),
+        }),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn optiscaler_pick_archive(window: WebviewWindow) -> Result<Option<String>, String> {
     #[cfg(windows)]
@@ -3081,10 +5551,12 @@ mod tests {
             fg_output: "fsrfg".into(),
             fg_nvgx: "Nukems".into(),
             load_asi_plugins: false,
+            log_to_file: true,
         };
         let patched = patch_optiscaler_ini(input, &cfg);
         assert!(patched.contains("; User comment"));
         assert!(patched.contains("CustomFlag=123"));
+        assert!(patched.contains("LogToFile=true"));
         assert!(patched.contains("Dx12Upscaler=auto"));
         assert!(patched.contains("ShortcutKey=0x24"));
         assert!(patched.contains("ShowFps=true"));
@@ -3126,11 +5598,14 @@ mod tests {
         let archive_path = temp.path().join("OptiScaler_0.7.7.zip");
         make_test_zip(&archive_path, b"optiscaler-v077", DEFAULT_OPTISCALER_INI);
 
-        // Pre-seed local streamline cache so offline unit test verifies copy + cleanup
+        // Pre-seed local streamline & libxess_fg caches so offline unit test verifies copy + cleanup
         let cached_sl = temp.path().join("optiscaler").join("streamline");
         fs::create_dir_all(&cached_sl).unwrap();
         fs::write(cached_sl.join("sl.interposer.dll"), b"sl-interposer").unwrap();
         fs::write(cached_sl.join("nvngx_dlss.dll"), b"sl-dlss").unwrap();
+        let cached_xess_fg = temp.path().join("optiscaler").join("libxess_fg");
+        fs::create_dir_all(&cached_xess_fg).unwrap();
+        fs::write(cached_xess_fg.join("libxess_fg.dll"), b"custom-libxess-fg").unwrap();
 
         let inspected = inspect_game_impl(&game_dir.to_string_lossy()).unwrap();
         assert_eq!(inspected.engine, "Unreal Engine");
@@ -3166,6 +5641,10 @@ mod tests {
         assert_eq!(fs::read(bin_dir.join("dxgi.dll")).unwrap(), b"optiscaler-v077");
         assert!(bin_dir.join("libxess.dll").is_file());
         assert!(bin_dir.join("optiscaler").join("streamline").join("sl.interposer.dll").is_file());
+        assert_eq!(
+            fs::read(bin_dir.join("optiscaler").join("libxess_fg.dll")).unwrap(),
+            b"custom-libxess-fg"
+        );
         assert!(temp.path().join("optiscaler").join("streamline").join("sl.interposer.dll").is_file());
         assert!(bin_dir.join("optiscaler").join("plugins").join("OptiPatcher.asi").is_file());
         assert!(fs::read_to_string(bin_dir.join(INI_FILE)).unwrap().contains("LoadAsiPlugins=true"));
@@ -3194,12 +5673,22 @@ mod tests {
         assert_eq!(fs::read(bin_dir.join("dxgi.dll")).unwrap(), b"original-reshade-dll");
         assert_eq!(fs::read(bin_dir.join("winmm.dll")).unwrap(), b"optiscaler-v077");
 
-        // Uninstall -> removes winmm.dll, libxess.dll, OptiScaler.ini, manifest
+        // Simulate runtime log file left behind inside optiscaler\custom\FakeMichau\dlssg\
+        let xefg_runtime_dir = bin_dir
+            .join("optiscaler")
+            .join("custom")
+            .join("FakeMichau")
+            .join("dlssg");
+        fs::create_dir_all(&xefg_runtime_dir).unwrap();
+        fs::write(xefg_runtime_dir.join("dlssg_to_xefg_intel_is_better.log"), b"runtime-log").unwrap();
+
+        // Uninstall -> removes winmm.dll, libxess.dll, OptiScaler.ini, manifest, and entire optiscaler\
         let unres = uninstall_optiscaler_impl(&exe_path.to_string_lossy()).unwrap();
         assert!(unres.success);
         assert!(!bin_dir.join("winmm.dll").exists());
         assert!(!bin_dir.join("libxess.dll").exists());
         assert!(!bin_dir.join("optiscaler").join("streamline").join("sl.interposer.dll").exists());
+        assert!(!bin_dir.join("optiscaler").join("libxess_fg.dll").exists());
         assert!(!bin_dir.join("optiscaler").exists());
         assert!(!bin_dir.join(INI_FILE).exists());
         assert!(!bin_dir.join(MANIFEST_FILE).exists());
@@ -3243,5 +5732,107 @@ mod tests {
         assert!(!game_dir.join("optiscaler").join("plugins").join(".mfg-unlocker-version").exists());
         let ini_after = fs::read_to_string(game_dir.join(INI_FILE)).unwrap();
         assert!(ini_after.contains("LoadAsiPlugins=auto"));
+    }
+
+    #[test]
+    fn xefg_install_and_uninstall_roundtrip() {
+        let temp = tempfile::tempdir().unwrap();
+        let game_dir = temp.path().join("XeFgGame");
+        fs::create_dir_all(&game_dir).unwrap();
+        let exe_path = game_dir.join("Game.exe");
+        fs::write(&exe_path, vec![0u8; 2048]).unwrap();
+
+        let zip_path = temp.path().join("dlssg-to-xefg-16.zip");
+        {
+            let file = fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("custom/dlssg-to-xefg/LICENSE", SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"license").unwrap();
+            zip.start_file(
+                "custom/dlssg-to-xefg/dlssg/dlssg_to_xefg_intel_is_better.dll",
+                SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.write_all(b"xefg-dll-binary").unwrap();
+            zip.finish().unwrap();
+        }
+
+        let res = install_xefg_from_archive(&game_dir, &zip_path, "build-16").unwrap();
+        assert!(res.success);
+        let dll = game_dir
+            .join("optiscaler")
+            .join("custom")
+            .join("FakeMichau")
+            .join("dlssg")
+            .join("dlssg_to_xefg_intel_is_better.dll");
+        assert_eq!(fs::read(&dll).unwrap(), b"xefg-dll-binary");
+
+        let inspected = inspect_game_impl(&game_dir.to_string_lossy()).unwrap();
+        assert!(inspected.xefg_installed);
+        assert_eq!(inspected.xefg_version.as_deref(), Some("build-16"));
+        assert_eq!(
+            inspected.xefg_dll_name.as_deref(),
+            Some("dlssg_to_xefg_intel_is_better.dll")
+        );
+
+        let unres = uninstall_xefg_impl(&exe_path.to_string_lossy()).unwrap();
+        assert!(unres.success);
+        assert!(!dll.exists());
+        assert!(!game_dir.join("optiscaler").join("custom").join("FakeMichau").exists());
+    }
+
+    #[test]
+    fn cache_info_and_clear_cache_roundtrip() {
+        let temp = tempfile::tempdir().unwrap();
+        let empty = cache_info_impl(temp.path());
+        assert_eq!(empty.bytes, 0);
+        assert_eq!(empty.files, 0);
+
+        let opti_root = temp.path().join("optiscaler");
+        fs::create_dir_all(opti_root.join("cache")).unwrap();
+        fs::create_dir_all(opti_root.join("streamline")).unwrap();
+        fs::create_dir_all(opti_root.join("libxess_fg")).unwrap();
+        fs::write(opti_root.join("cache").join("releases-nightly.json"), vec![b'a'; 120]).unwrap();
+        fs::write(opti_root.join("streamline").join("sl.interposer.dll"), vec![b'b'; 500]).unwrap();
+        fs::write(opti_root.join("libxess_fg").join("libxess_fg.dll"), vec![b'c'; 380]).unwrap();
+
+        let info = cache_info_impl(temp.path());
+        assert_eq!(info.files, 3);
+        assert_eq!(info.bytes, 1000);
+
+        let cleared = clear_cache_impl(temp.path()).unwrap();
+        assert_eq!(cleared.freed_files, 3);
+        assert_eq!(cleared.freed_bytes, 1000);
+        assert_eq!(cleared.remaining_files, 0);
+        assert_eq!(cleared.remaining_bytes, 0);
+
+        let after = cache_info_impl(temp.path());
+        assert_eq!(after.files, 0);
+        assert_eq!(after.bytes, 0);
+    }
+
+    #[test]
+    fn detects_vulkan_game_and_ignores_optiscaler_vk_dlls() {
+        let temp = tempfile::tempdir().unwrap();
+        let dx_game = temp.path().join("DxGame");
+        fs::create_dir_all(dx_game.join("optiscaler")).unwrap();
+        fs::write(dx_game.join("DxGame.exe"), vec![0u8; 2048]).unwrap();
+        // OptiScaler's own vk DLLs must NOT trigger Vulkan detection
+        fs::write(dx_game.join("optiscaler").join("amd_fidelityfx_framegeneration_vk.dll"), b"opti").unwrap();
+        fs::write(dx_game.join("optiscaler").join("vulkan-1.dll"), b"opti").unwrap();
+        assert!(!detect_vulkan_game(&dx_game, Some(&dx_game.join("DxGame.exe"))));
+
+        let vk_game = temp.path().join("DoomGame");
+        fs::create_dir_all(&vk_game).unwrap();
+        let vk_exe = vk_game.join("DOOMEternalx64vk.exe");
+        fs::write(&vk_exe, vec![0u8; 2048]).unwrap();
+        assert!(detect_vulkan_game(&vk_game, Some(&vk_exe)));
+    }
+
+    #[test]
+    fn parses_steam_url_shortcut_appid() {
+        let sample = "[InternetShortcut]\r\nURL=steam://rungameid/3124540\r\nIconIndex=0\r\n";
+        assert_eq!(parse_steam_url_appid(sample), Some(3124540));
+        assert_eq!(parse_steam_url_appid("URL=https://example.com\n"), None);
     }
 }

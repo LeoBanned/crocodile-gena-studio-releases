@@ -52,3 +52,4 @@ The application checks for an outdated managed DLL on startup and offers a
 component-only update. The update uses the embedded binary, backs up the previous
 DLL/state, preserves the cloud toggle/provider configuration, and restarts Steam
 only if it was running. Externally modified DLLs are not silently replaced.
+

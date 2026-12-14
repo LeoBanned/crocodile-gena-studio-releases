@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OptiScaler — Crocodile Gena Studio</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./personalization.css" />
+  <link rel="stylesheet" href="./light-theme.css" />
+  <script src="./personalization.js"></script>
+  <style>
+    html, body {
+      width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden;
+    }
+    .quick-shell {
+      position: relative; z-index: 1;
+      display: flex; flex-direction: column;
+      width: 100%; height: 100%;
+      border: 1px solid var(--line-strong);
+      background: var(--bg);
+      overflow: hidden;
+    }
+    .quick-shell .titlebar {
+      position: relative;
+      height: 44px;
+      padding: 0 10px 0 16px;
+      cursor: grab;
+      flex-shrink: 0;
+    }
+    .quick-shell .titlebar:active { cursor: grabbing; }
+    .quick-body {
+      flex: 1;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 18px 20px 18px;
+      gap: 16px;
+      min-height: 0;
+    }
+    .quick-card {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .quick-head {
+      display: flex; align-items: center; gap: 14px;
+    }
+    .quick-icon {
+      flex-shrink: 0; width: 42px; height: 42px;
+      border-radius: var(--ui-control-radius, 12px);
+      display: grid; place-items: center;
+      border: 1px solid rgba(var(--accent-rgb), .32);
+      background: rgba(var(--accent-rgb), .12);
+      color: var(--accent);
+    }
+    .quick-icon.error {
+      border-color: rgba(255, 107, 129, .4);
+      background: rgba(255, 107, 129, .14);
+      color: var(--danger, #ff6b81);
+    }
+    .quick-icon svg {
+      width: 20px; height: 20px; fill: none; stroke: currentColor;
+      stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+    }
+    .quick-spinner {
+      width: 19px; height: 19px; border-radius: 50%;
+      border: 2.5px solid rgba(var(--accent-rgb), .24);
+      border-top-color: var(--accent);
+      animation: quick-spin .8s linear infinite;
+    }
+    @keyframes quick-spin { to { transform: rotate(360deg); } }
+    .quick-head h1 {
+      margin: 0; font-size: 16px; font-weight: 700; color: var(--text); line-height: 1.3;
+    }
+    .quick-sub {
+      margin: 3px 0 0; font-size: 12px; color: var(--muted); line-height: 1.45;
+    }
+    .quick-progress {
+      display: grid; gap: 8px;
+      padding: 12px 14px;
+      border-radius: var(--ui-control-radius, 10px);
+      border: 1px solid var(--line);
+      background: var(--panel-soft);
+    }
+    .quick-progress-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 12px;
+    }
+    .quick-progress-head strong {
+      font-weight: 600; color: var(--text);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .quick-progress-head span {
+      color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .quick-progress progress {
+      display: block; width: 100%; height: 6px; border: 0; border-radius: 99px;
+      overflow: hidden; background: var(--panel-solid); accent-color: var(--accent);
+    }
+    .quick-progress progress::-webkit-progress-bar { background: var(--panel-solid); border-radius: 99px; }
+    .quick-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 99px; }
+    .quick-details {
+      display: grid; gap: 7px;
+      padding: 12px 14px;
+      border-radius: var(--ui-control-radius, 10px);
+      border: 1px solid var(--line);
+      background: var(--panel-soft);
+      font-size: 12px;
+    }
+    .quick-row {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+    }
+    .quick-row span { color: var(--muted); flex-shrink: 0; }
+    .quick-row code {
+      color: var(--accent);
+      background: rgba(var(--accent-rgb), .1);
+      padding: 1px 6px; border-radius: 5px;
+      font: 600 11px Consolas, monospace;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px;
+    }
+    .quick-row code.muted-val {
+      color: var(--muted);
+      background: rgba(255, 255, 255, .05);
+    }
+    .quick-path {
+      font: 11px/1.45 Consolas, monospace;
+      color: var(--muted);
+      word-break: break-all;
+      user-select: text;
+    }
+    .quick-path.has-divider {
+      margin-top: 2px;
+      padding-top: 7px;
+      border-top: 1px solid var(--line);
+    }
+    .quick-error {
+      padding: 12px 14px;
+      border-radius: var(--ui-control-radius, 10px);
+      border: 1px solid rgba(255, 107, 129, .34);
+      background: rgba(255, 107, 129, .1);
+      color: var(--danger, #ff6b81);
+      font-size: 12.5px; line-height: 1.5;
+      user-select: text;
+    }
+    .quick-footer {
+      display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+    }
+    .quick-footer .secondary-btn {
+      min-height: 38px;
+      padding: 0 16px;
+      border-radius: var(--ui-control-radius, 11px);
+      border: 1px solid var(--line-strong);
+      background: var(--panel-soft);
+      color: var(--text);
+      font: 600 12.5px/1 inherit;
+      cursor: pointer;
+      transition: border-color .16s ease, background .16s ease;
+    }
+    .quick-footer .secondary-btn:hover {
+      border-color: rgba(var(--accent-rgb), .55);
+      background: rgba(var(--accent-rgb), .12);
+    }
+    .quick-footer .install-button {
+      min-height: 38px;
+      padding: 0 22px;
+      font-size: 13px;
+      outline: none;
+    }
+    .quick-footer .install-button:focus-visible {
+      box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .45);
+    }
+    .hidden { display: none !important; }
+  </style>
+  <link rel="stylesheet" href="./holiday.css" />
+</head>
+<body>
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+
+  <div class="quick-shell">
+    <header class="titlebar" id="quick-titlebar">
+      <div class="titlebar-brand">
+        <div class="mini-mark"><img src="./app-icon.png" alt="" /></div>
+        <span>Crocodile Gena Studio</span>
+        <span class="titlebar-version" id="titlebar-badge">OptiScaler</span>
+      </div>
+      <div class="window-actions">
+        <button type="button" class="window-button close" id="close-x" aria-label="Закрыть">
+          <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="quick-body">
+      <section class="premium-panel quick-card">
+        <div class="quick-head">
+          <div class="quick-icon" id="status-icon"><span class="quick-spinner"></span></div>
+          <div>
+            <h1 id="title">Подготовка…</h1>
+            <p class="quick-sub" id="subtitle">Проверяем папку игры и последние версии на GitHub.</p>
+          </div>
+        </div>
+
+        <div class="quick-progress" id="progress-box">
+          <div class="quick-progress-head">
+            <strong id="progress-text">Инициализация…</strong>
+            <span id="progress-meta"></span>
+          </div>
+          <progress id="progress-bar" max="100"></progress>
+        </div>
+
+        <div class="quick-details hidden" id="details-box"></div>
+        <div class="quick-error hidden" id="error-box"></div>
+      </section>
+
+      <div class="quick-footer">
+        <button type="button" class="secondary-btn hidden" id="reveal-btn">Открыть папку</button>
+        <button type="button" class="install-button hidden" id="done-btn"><span>Готово</span></button>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      const invoke = window.__TAURI__?.core?.invoke;
+      const listen = window.__TAURI__?.event?.listen;
+      const $ = (id) => document.getElementById(id);
+
+      // Match saved accent color from main app
+      const accentMap = {
+        mint: ["#63f5c2", "99, 245, 194"],
+        violet: ["#a987ff", "169, 135, 255"],
+        blue: ["#5ca8ff", "92, 168, 255"],
+        rose: ["#ff739d", "255, 115, 157"],
+      };
+      const accentKey = localStorage.getItem("accent") || "mint";
+      const [hex, rgb] = accentMap[accentKey] || accentMap.mint;
+      document.documentElement.dataset.accent = accentKey;
+      document.documentElement.style.setProperty("--accent", hex);
+      document.documentElement.style.setProperty("--accent-rgb", rgb);
+
+      // Native window dragging
+      $("quick-titlebar")?.addEventListener("mousedown", (e) => {
+        if (e.button === 0 && !e.target.closest("button")) {
+          invoke?.("start_dragging_window").catch(() => {});
+        }
+      });
+
+      function closeMe() {
+        invoke?.("close_window").catch(() => window.close());
+      }
+      $("close-x")?.addEventListener("click", closeMe);
+      $("done-btn")?.addEventListener("click", closeMe);
+      document.addEventListener("keydown", (e) => {
+        if ((e.key === "Escape" || e.key === "Enter") && !$("done-btn").classList.contains("hidden")) {
+          closeMe();
+        }
+      });
+
+      function formatSize(bytes) {
+        if (!Number.isFinite(bytes) || bytes <= 0) return "";
+        const mb = bytes / (1024 * 1024);
+        return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+      }
+
+      if (listen) {
+        listen("optiscaler:progress", ({ payload }) => {
+          if (!payload) return;
+          const { phase, message, downloaded, total, percent, speedBps } = payload;
+          if (message) $("progress-text").textContent = message;
+          const bar = $("progress-bar");
+          if (phase === "download" && total > 0) {
+            const speed = speedBps > 0 ? ` · ${(speedBps / (1024 * 1024)).toFixed(1)} MB/s` : "";
+            $("progress-meta").textContent = `${formatSize(downloaded)} / ${formatSize(total)} (${Math.round(percent)}%)${speed}`;
+            bar.value = Math.max(0, Math.min(100, percent));
+          } else {
+            $("progress-meta").textContent = "";
+            bar.removeAttribute("value");
+          }
+        }).catch(() => {});
+      }
+
+      let revealTarget = null;
+      $("reveal-btn")?.addEventListener("click", () => {
+        if (revealTarget) {
+          invoke?.("files_reveal", { path: revealTarget }).catch(() => {});
+        }
+      });
+
+      function showResult(res) {
+        $("progress-box").classList.add("hidden");
+        if (res?.badge && $("titlebar-badge")) {
+          $("titlebar-badge").textContent = res.badge;
+        }
+        const icon = $("status-icon");
+        const doneBtn = $("done-btn");
+        const doneLabel = doneBtn.querySelector("span");
+        doneBtn.classList.remove("hidden");
+        revealTarget = res?.revealPath || null;
+        $("reveal-btn")?.classList.toggle("hidden", !revealTarget);
+
+        if (res?.success) {
+          icon.classList.remove("error");
+          icon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>';
+          $("title").textContent = res.title || "Готово";
+          $("subtitle").textContent = res.subtitle || "";
+
+          const rows = Array.isArray(res.rows) ? res.rows : [];
+          if (rows.length || res.installDir) {
+            const box = $("details-box");
+            box.replaceChildren();
+            for (const item of rows) {
+              const row = document.createElement("div");
+              row.className = "quick-row";
+              const label = document.createElement("span");
+              label.textContent = item.label || "";
+              const code = document.createElement("code");
+              if (item.updated === false) code.className = "muted-val";
+              code.textContent = item.value || "";
+              row.append(label, code);
+              box.appendChild(row);
+            }
+            if (res.installDir) {
+              const pathEl = document.createElement("div");
+              pathEl.className = rows.length ? "quick-path has-divider" : "quick-path";
+              pathEl.textContent = res.installDir;
+              box.appendChild(pathEl);
+            }
+            box.classList.remove("hidden");
+          }
+          if (doneLabel) doneLabel.textContent = "Готово";
+        } else {
+          icon.classList.add("error");
+          icon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 8v5M12 16h.01"/><circle cx="12" cy="12" r="9"/></svg>';
+          $("title").textContent = res?.title || "Ошибка";
+          $("subtitle").textContent = "";
+          const errBox = $("error-box");
+          errBox.textContent = res?.error || "Неизвестная ошибка";
+          errBox.classList.remove("hidden");
+          if (doneLabel) doneLabel.textContent = "Закрыть";
+        }
+      }
+
+      async function start() {
+        if (!invoke) return;
+        try {
+          const action = await invoke("optiscaler_get_quick_action");
+          if (action?.mode === "hv_add" || action?.mode === "hv_add_shortcut") {
+            if ($("titlebar-badge")) $("titlebar-badge").textContent = "Гипервизор";
+            $("title").textContent = "Добавление в Гипервизор…";
+            $("subtitle").textContent = action.dir || "";
+          } else if (action?.mode === "backup_saves") {
+            if ($("titlebar-badge")) $("titlebar-badge").textContent = "Сохранения";
+            $("title").textContent = "Создание бэкапа сейвов…";
+            $("subtitle").textContent = action.dir || "";
+          } else if (action?.mode === "update") {
+            $("title").textContent = "Проверка обновлений OptiScaler…";
+            $("subtitle").textContent = action.dir || "";
+          } else if (action?.mode === "uninstall") {
+            $("title").textContent = "Удаление OptiScaler…";
+            $("subtitle").textContent = action.dir || "";
+          } else {
+            const label = action?.preset === "with_fg" ? "С FG" : "БЕЗ FG";
+            $("title").textContent = `Установка профиля «${label}»…`;
+            $("subtitle").textContent = action?.dir || "";
+          }
+          const result = await invoke("optiscaler_run_quick_action");
+          showResult(result);
+        } catch (err) {
+          showResult({
+            success: false,
+            title: "Не удалось выполнить операцию",
+            error: typeof err === "string" ? err : err?.message || "Неизвестная ошибка",
+          });
+        }
+      }
+
+      start();
+    })();
+  </script>
+</body>
+</html>

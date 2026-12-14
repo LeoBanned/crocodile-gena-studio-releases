@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "rootDir": ".",
     "outDir": ".millennium/Dist",
     "module": "ESNext",
     "target": "ES2020",

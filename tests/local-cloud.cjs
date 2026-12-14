@@ -69,6 +69,7 @@ const {chromium}=require('playwright');
     await page.keyboard.press('Escape');
     await notice.waitFor({state:'hidden'});
     await page.locator('.nav-item[data-view="lua"]').click();
+    await page.locator("#lua-tab-settings").click();
     await page.waitForFunction(()=>!document.getElementById('lc-enabled').disabled);
     assert.equal(await notice.isVisible(),false); // dismissal lasts for this launch
     await page.locator('#lc-refresh').click();
@@ -91,21 +92,22 @@ const {chromium}=require('playwright');
     await page.locator('#lc-refresh').click();
     await page.waitForFunction(()=>!document.getElementById('lc-refresh').disabled);
     assert.equal(await notice.isVisible(),false); // current DLL: no notice
-    await page.locator('.local-cloud-toggle .switch').click(); // cancelled folder picker
+    const cloudToggle = page.locator('#local-cloud-panel .local-cloud-toggle .switch');
+    await cloudToggle.click(); // cancelled folder picker
     await page.waitForFunction(()=>!document.getElementById('lc-enabled').checked);
     assert.equal(await page.evaluate(()=>calls.filter(c=>c.name==='local_cloud_set').length),0);
     await page.evaluate(()=>window.pick='D:\\Local saves');
     await page.locator('#lc-browse').click();
     assert.equal(await page.locator('#lc-folder').inputValue(),'D:\\Local saves');
-    await page.locator('.local-cloud-toggle .switch').click();
+    await cloudToggle.click();
     await page.waitForFunction(()=>document.getElementById('lc-enabled').checked);
     assert.equal(await page.evaluate(()=>calls.filter(c=>c.name==='local_cloud_set').at(-1).args.enabled),true);
     await page.evaluate(()=>window.cloudError='Test: Steam is still running');
-    await page.locator('.local-cloud-toggle .switch').click();
+    await cloudToggle.click();
     await page.waitForFunction(()=>document.getElementById('lc-status').textContent.includes('Test:'));
     assert.equal(await page.locator('#lc-enabled').isChecked(),true);
     await page.evaluate(()=>window.cloudError=null);
-    await page.locator('.local-cloud-toggle .switch').click();
+    await cloudToggle.click();
     await page.waitForFunction(()=>!document.getElementById('lc-enabled').checked);
     assert.equal(await page.locator('#lc-folder').inputValue(),'D:\\Local saves');
     const backgrounds=[];
