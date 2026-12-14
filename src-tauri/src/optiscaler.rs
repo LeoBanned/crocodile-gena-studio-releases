@@ -697,10 +697,19 @@ fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
                 return true;
             }
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-            // Skip heavy non-binary asset folders so depth-9 scans stay instant
+            // Skip heavy non-binary asset folders & OptiScaler's own folder so we only detect native game upscalers
             if matches!(
                 name.as_str(),
-                "content" | "paks" | "movies" | "saved" | "localization" | "audio" | "sound" | "textures"
+                "content"
+                    | "paks"
+                    | "movies"
+                    | "saved"
+                    | "localization"
+                    | "audio"
+                    | "sound"
+                    | "textures"
+                    | "optiscaler"
+                    | ".cgs-optiscaler-backup"
             ) {
                 return false;
             }
@@ -716,13 +725,25 @@ fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
         if !lower.ends_with(".dll") {
             continue;
         }
-        if lower.contains("nvngx_dlss") || lower == "sl.dlss.dll" || lower == "sl.dlss_g.dll" {
+        if lower.contains("nvngx_dlss")
+            || lower.starts_with("sl.dlss")
+            || lower == "sl.interposer.dll"
+        {
             has_dlss = true;
         }
-        if lower.contains("fidelityfx") || lower.contains("ffx_fsr") || lower.starts_with("fsr2") || lower.starts_with("fsr3") || lower.starts_with("fsr4") {
+        if lower.contains("fidelityfx")
+            || lower.contains("ffx_fsr")
+            || lower.contains("ffx_backend")
+            || lower.starts_with("fsr2")
+            || lower.starts_with("fsr3")
+            || lower.starts_with("fsr4")
+        {
             has_fsr = true;
         }
-        if lower.contains("libxess") || lower == "xess.dll" {
+        if lower.contains("libxess")
+            || lower == "xess.dll"
+            || lower.starts_with("xess_")
+        {
             has_xess = true;
         }
         if has_dlss && has_fsr && has_xess {
@@ -731,6 +752,161 @@ fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
     }
 
     let mut tags = Vec::new();
+    if has_dlss {
+        tags.push("DLSS".to_string());
+    }
+    if has_fsr {
+        tags.push("FSR".to_string());
+    }
+    if has_xess {
+        tags.push("XeSS".to_string());
+    }
+    tags
+}
+
+fn infer_upscaler_scan_root(exe_path: &Path, initial_dir: &Path) -> PathBuf {
+    let mut cur = if initial_dir.is_file() {
+        initial_dir.parent().unwrap_or(initial_dir).to_path_buf()
+    } else {
+        initial_dir.to_path_buf()
+    };
+    if let Some(exe_parent) = exe_path.parent() {
+        if cur == exe_parent || cur.starts_with(exe_parent) {
+            cur = exe_parent.to_path_buf();
+        }
+    }
+    // If pointing inside UE/game binary subfolder (e.g. Game/Game/Binaries/Win64), climb up to the game root
+    // so Engine/Plugins/... and <Project>/Plugins/DLSS/... are always discovered.
+    for _ in 0..3 {
+        let name = cur
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let is_bin_leaf = matches!(
+            name.as_str(),
+            "win64" | "win32" | "win64_shipping" | "x64" | "x86" | "binaries" | "bin" | "retail"
+        );
+        if is_bin_leaf {
+            if let Some(parent) = cur.parent() {
+                cur = parent.to_path_buf();
+                continue;
+            }
+        }
+        if let Some(parent) = cur.parent() {
+            if parent.join("Engine").is_dir() && cur.join("Binaries").is_dir() {
+                cur = parent.to_path_buf();
+            }
+        }
+        break;
+    }
+    cur
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Streams a game executable in 1 MiB chunks looking for unambiguous statically-linked
+/// DLSS / FSR / XeSS SDK symbols or DLL references (catches games that compile FSR2/FSR3 statically).
+fn detect_upscalers_in_exe(exe_path: &Path) -> (bool, bool, bool) {
+    const DLSS_SIGS: &[&[u8]] = &[
+        b"NVSDK_NGX_D3D12_Init",
+        b"NVSDK_NGX_D3D11_Init",
+        b"NVSDK_NGX_VULKAN_Init",
+        b"NVSDK_NGX_Parameter_Set",
+        b"nvngx_dlss.dll",
+        b"sl.dlss.dll",
+        b"slGetFeatureFunction",
+    ];
+    const FSR_SIGS: &[&[u8]] = &[
+        b"ffxFsr2ContextCreate",
+        b"ffxFsr2ContextDispatch",
+        b"ffxFsr3ContextCreate",
+        b"ffxFsr3UpscalerContextCreate",
+        b"ffxCreateContext",
+        b"FfxFsr2",
+        b"FfxFsr3",
+        b"amd_fidelityfx_dx12",
+        b"amd_fidelityfx_vk",
+        b"ffx_fsr2",
+        b"ffx_fsr3",
+        b"FFX_FSR2_",
+        b"FFX_FSR3_",
+    ];
+    const XESS_SIGS: &[&[u8]] = &[
+        b"xessD3D12CreateContext",
+        b"xessD3D11CreateContext",
+        b"xessVKCreateContext",
+        b"xessExecute",
+        b"libxess.dll",
+        b"libxess_dx11.dll",
+    ];
+
+    let Ok(mut file) = fs::File::open(exe_path) else {
+        return (false, false, false);
+    };
+    const CHUNK: usize = 1024 * 1024;
+    const OVERLAP: usize = 128;
+    const MAX_SCAN: u64 = 512 * 1024 * 1024;
+
+    let mut buf = vec![0u8; OVERLAP + CHUNK];
+    let mut tail_len = 0usize;
+    let mut total_read = 0u64;
+    let mut has_dlss = false;
+    let mut has_fsr = false;
+    let mut has_xess = false;
+
+    while total_read < MAX_SCAN {
+        let Ok(n) = file.read(&mut buf[tail_len..tail_len + CHUNK]) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        total_read += n as u64;
+        let slice_len = tail_len + n;
+        let slice = &buf[..slice_len];
+
+        if !has_dlss && DLSS_SIGS.iter().any(|sig| contains_bytes(slice, sig)) {
+            has_dlss = true;
+        }
+        if !has_fsr && FSR_SIGS.iter().any(|sig| contains_bytes(slice, sig)) {
+            has_fsr = true;
+        }
+        if !has_xess && XESS_SIGS.iter().any(|sig| contains_bytes(slice, sig)) {
+            has_xess = true;
+        }
+        if has_dlss && has_fsr && has_xess {
+            break;
+        }
+
+        let keep = OVERLAP.min(slice_len);
+        buf.copy_within(slice_len - keep..slice_len, 0);
+        tail_len = keep;
+    }
+
+    (has_dlss, has_fsr, has_xess)
+}
+
+fn detect_upscalers_deep(initial_dir: &Path, exe_path: &Path) -> Vec<String> {
+    let scan_root = infer_upscaler_scan_root(exe_path, initial_dir);
+    let mut tags = detect_upscaler_tags(&scan_root);
+    let mut has_dlss = tags.iter().any(|t| t == "DLSS");
+    let mut has_fsr = tags.iter().any(|t| t == "FSR");
+    let mut has_xess = tags.iter().any(|t| t == "XeSS");
+
+    if !(has_dlss && has_fsr && has_xess) {
+        let (exe_dlss, exe_fsr, exe_xess) = detect_upscalers_in_exe(exe_path);
+        has_dlss |= exe_dlss;
+        has_fsr |= exe_fsr;
+        has_xess |= exe_xess;
+    }
+
+    tags.clear();
     if has_dlss {
         tags.push("DLSS".to_string());
     }
@@ -4027,6 +4203,14 @@ fn normalize_ctx_order(input: &[String]) -> Vec<String> {
     out
 }
 
+fn ctx_action_group(action: &str) -> u8 {
+    match action {
+        "noFg" | "withFg" => 1,
+        "update" | "uninstall" => 2,
+        _ => 3,
+    }
+}
+
 fn ctx_action_to_suffix(action: &str) -> Option<&'static str> {
     match action {
         "noFg" => Some("no_fg"),
@@ -4286,6 +4470,7 @@ fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiConte
         for (root, dir_arg) in CTX_MENU_ROOTS {
             let base_path = format!("{root}\\{CTX_MENU_KEY}");
             let mut items: Vec<(String, &str, String, bool)> = Vec::new();
+            let mut prev_group: Option<u8> = None;
             for action in &order {
                 let (enabled, label, cmd) = match action.as_str() {
                     "noFg" => (
@@ -4312,8 +4497,11 @@ fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiConte
                 };
                 if enabled {
                     if let Some(suffix) = ctx_action_to_suffix(action) {
+                        let group = ctx_action_group(action);
+                        let sep = prev_group.is_some_and(|g| g != group);
+                        prev_group = Some(group);
                         let idx = items.len() + 1;
-                        items.push((format!("{idx:02}_{suffix}"), label, cmd, false));
+                        items.push((format!("{idx:02}_{suffix}"), label, cmd, sep));
                     }
                 }
             }
@@ -4356,6 +4544,7 @@ fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiConte
         || cfg.shortcut_open_game_dir;
     if cfg.desktop_shortcuts && any_shortcut_item {
         let mut items: Vec<(String, &str, String, bool)> = Vec::new();
+        let mut prev_group: Option<u8> = None;
         for action in &order {
             let (enabled, label, cmd) = match action.as_str() {
                 "noFg" => (
@@ -4397,8 +4586,11 @@ fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiConte
             };
             if enabled {
                 if let Some(suffix) = ctx_action_to_suffix(action) {
+                    let group = ctx_action_group(action);
+                    let sep = prev_group.is_some_and(|g| g != group);
+                    prev_group = Some(group);
                     let idx = items.len() + 1;
-                    items.push((format!("{idx:02}_{suffix}"), label, cmd, false));
+                    items.push((format!("{idx:02}_{suffix}"), label, cmd, sep));
                 }
             }
         }
@@ -4462,9 +4654,30 @@ fn context_menu_needs_refresh(cfg: &OptiContextMenuConfig) -> bool {
     }
 
     if cfg.desktop_shortcuts {
+        let multi_group = (cfg.shortcut_no_fg || cfg.shortcut_with_fg)
+            && (cfg.shortcut_update || cfg.shortcut_uninstall || cfg.shortcut_hv_add || cfg.shortcut_backup_saves || cfg.shortcut_open_game_dir);
         for root in CTX_SHORTCUT_ROOTS {
             if !reg_icon_matches(&hkcu, root, &expected_icon) {
                 return true;
+            }
+            if multi_group {
+                let has_sep = hkcu
+                    .open_subkey(format!("{root}\\shell"))
+                    .ok()
+                    .map(|sh| {
+                        sh.enum_keys()
+                            .filter_map(Result::ok)
+                            .any(|k| {
+                                sh.open_subkey(k)
+                                    .ok()
+                                    .and_then(|sk| sk.get_value::<u32, _>("CommandFlags").ok())
+                                    .is_some()
+                            })
+                    })
+                    .unwrap_or(false);
+                if !has_sep {
+                    return true;
+                }
             }
         }
     }
@@ -4845,6 +5058,15 @@ fn run_quick_preset(
         .clone()
         .ok_or("В выбранной папке не найден исполняемый файл игры (.exe).")?;
 
+    emit_progress(app, "inspect", "Проверка встроенных апскейлеров (DLSS / FSR / XeSS)…", 0, 0, 0.0);
+    let detected_upscalers = detect_upscalers_deep(Path::new(dir), Path::new(&exe_path));
+    if !inspected.installed && detected_upscalers.is_empty() {
+        return Err(
+            "В этой игре не найдено ни одного встроенного апскейлера (DLSS, FSR или XeSS — проверены все DLL и исполняемый файл). OptiScaler работает только в играх, где есть хотя бы один апскейлер."
+                .into(),
+        );
+    }
+
     let (resolved_proxy, proxy_reason): (String, Option<&'static str>) =
         if proxy.eq_ignore_ascii_case("auto") {
             let selected_exe_obj = inspected
@@ -4964,6 +5186,13 @@ fn run_quick_preset(
             updated: true,
         },
     ];
+    if !detected_upscalers.is_empty() {
+        rows.push(OptiQuickRow {
+            label: "Апскейлеры".into(),
+            value: detected_upscalers.join(", "),
+            updated: false,
+        });
+    }
     if let Some(m) = latest_mfg {
         rows.push(OptiQuickRow {
             label: "MFG Unlocker".into(),
@@ -5834,5 +6063,37 @@ mod tests {
         let sample = "[InternetShortcut]\r\nURL=steam://rungameid/3124540\r\nIconIndex=0\r\n";
         assert_eq!(parse_steam_url_appid(sample), Some(3124540));
         assert_eq!(parse_steam_url_appid("URL=https://example.com\n"), None);
+    }
+
+    #[test]
+    fn deep_upscaler_detection_finds_static_exe_and_blocks_none() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // 1. Plain game with NO upscalers (only optiscaler/ junk shouldn't count)
+        let plain = temp.path().join("PlainGame");
+        fs::create_dir_all(plain.join("optiscaler")).unwrap();
+        let plain_exe = plain.join("PlainGame.exe");
+        fs::write(&plain_exe, b"MZ plain game binary without upscalers").unwrap();
+        fs::write(plain.join("optiscaler").join("libxess.dll"), b"bundled").unwrap();
+        assert!(detect_upscalers_deep(&plain, &plain_exe).is_empty());
+
+        // 2. Statically linked FSR 2 inside the .exe (no separate DLL!)
+        let static_fsr = temp.path().join("StaticFsrGame");
+        fs::create_dir_all(&static_fsr).unwrap();
+        let fsr_exe = static_fsr.join("FsrGame.exe");
+        fs::write(&fsr_exe, b"MZ ... ffxFsr2ContextCreate ... shader").unwrap();
+        assert_eq!(detect_upscalers_deep(&static_fsr, &fsr_exe), vec!["FSR".to_string()]);
+
+        // 3. UE game launched via .lnk pointing deep into Binaries/Win64 while DLSS sits in Plugins/DLSS
+        let ue_root = temp.path().join("UnrealGame");
+        let ue_bin = ue_root.join("UnrealGame").join("Binaries").join("Win64");
+        let ue_dlss = ue_root.join("UnrealGame").join("Plugins").join("DLSS").join("Binaries").join("Win64");
+        fs::create_dir_all(ue_root.join("Engine")).unwrap();
+        fs::create_dir_all(&ue_bin).unwrap();
+        fs::create_dir_all(&ue_dlss).unwrap();
+        let ue_exe = ue_bin.join("UnrealGame-Win64-Shipping.exe");
+        fs::write(&ue_exe, b"MZ ue shipping binary").unwrap();
+        fs::write(ue_dlss.join("nvngx_dlss.dll"), b"dlss").unwrap();
+        assert_eq!(detect_upscalers_deep(&ue_exe, &ue_exe), vec!["DLSS".to_string()]);
     }
 }

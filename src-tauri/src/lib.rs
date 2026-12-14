@@ -413,7 +413,7 @@ pub fn run() {
                     tauri::WebviewUrl::App("opti-quick.html".into()),
                 )
                 .title("OptiScaler — Crocodile Gena Studio")
-                .inner_size(500.0, 385.0)
+                .inner_size(500.0, 430.0)
                 .resizable(false)
                 .decorations(false)
                 .center()
