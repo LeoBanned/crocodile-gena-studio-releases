@@ -6,7 +6,7 @@
 
 **Back up your saves, manage Steam manifests, and tune graphics for each game.**
 
-![Source version 6.0.1](https://img.shields.io/badge/source-v6.0.1-75e6cd?style=flat-square&labelColor=122338)
+![Source version 6.0.2](https://img.shields.io/badge/source-v6.0.2-75e6cd?style=flat-square&labelColor=122338)
 ![Windows 10 and 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-8ddcff?style=flat-square&labelColor=122338)
 ![English and Russian](https://img.shields.io/badge/interface-EN%20%C2%B7%20RU-c1cfff?style=flat-square&labelColor=122338)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-75e6cd?style=flat-square&labelColor=122338)](LICENSE)

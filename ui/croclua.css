@@ -45,7 +45,7 @@
 #lua-games .lua-game-actions button { padding:0 6px; font-size:11px; flex:1 0 auto }
 #lua-settings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch }
 #lua-settings > .premium-panel { padding:24px; min-width:0; overflow-wrap:anywhere; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:16px }
-#lua-settings .local-cloud-heading, #lua-settings .local-cloud-actions, #lua-settings .millennium-plugin-actions, #lua-settings .loader-update-banner { flex-wrap:wrap }
+#lua-settings .local-cloud-heading, #lua-settings .local-cloud-actions, #lua-settings .millennium-plugin-actions { flex-wrap:wrap }
 #lua-settings .millennium-plugin-icon { display:none }
 #lua-settings .millennium-plugin-actions { padding:0; justify-content:flex-start; margin:0 }
 #lua-settings .millennium-plugin-copy { flex:auto }
@@ -53,11 +53,12 @@
 #lua-settings .lua-steam-row, #lua-settings .local-cloud-path, #lua-settings .local-cloud-footer { margin:0 }
 #lua-settings .lua-loader-row { justify-content:space-between }
 #lua-settings .lua-loader-row button { flex:none }
-#lua-settings .loader-update-banner { padding:12px; margin:0 }
-#lua-settings .lua-steam-card:has(.loader-update-banner:not([hidden])) #lua-update-dll-button { display:none }
+#view-lua > #loader-update-banner { margin:0 0 16px }
+#view-lua:has(> #loader-update-banner:not([hidden])) #lua-update-dll-button { display:none }
 #lua-drop-zone { display:none; position:fixed; z-index:9999; inset:12px; pointer-events:none; place-items:center; border-radius:20px; background:#061425dc; color:#d5f6ff; border:2px dashed #88e2ff; font-size:21px }
 #lua-drop-zone.dragover { display:grid }
-:root[data-ui-holiday="on"][data-ui-contrast="normal"] #view-lua :is(#lua-browse-button,.lua-update-game,#lua-library-filter,.hv-module-tabs button.active) {
+:root[data-ui-holiday="on"][data-ui-contrast="normal"] #view-lua :is(#lua-browse-button,.lua-update-game,#lua-library-filter),
+:root[data-ui-holiday="on"][data-ui-contrast="normal"] .hv-module-tabs button.active {
   color:var(--ice) !important; background:var(--ice-glaze),var(--banner-button) !important;
   border:1px solid var(--ice-line) !important; box-shadow:var(--ice-shadow) !important
 }

@@ -28,7 +28,7 @@
   border-color: var(--module-border);
 }
 
-#view-hypervisor :is(.hv-module-tabs, .hv-stats, .hv-log, .ac-stats) {
+#view-hypervisor :is(.hv-stats, .hv-log, .ac-stats) {
   background: var(--module-surface);
   border-color: var(--module-border);
 }
@@ -44,12 +44,12 @@
   background: var(--module-accent-soft);
   border-color: var(--line-strong);
 }
-#view-hypervisor :is(.hv-module-tabs button.active, .hv-game-symbol, .hv-selected-icon, .ac-hero-icon, .vbs-hero-icon) {
+#view-hypervisor :is(.hv-game-symbol, .hv-selected-icon, .ac-hero-icon, .vbs-hero-icon) {
   color: var(--accent);
   background: var(--module-accent-soft);
   border-color: var(--line-strong);
 }
-#view-hypervisor :is(.hv-module-tabs button, .hv-selected-copy h3, .hv-stat strong, .hv-game-heading strong, .hv-step strong, .ac-stats strong, .ac-item-heading h4, .vbs-repair-grid h4) {
+#view-hypervisor :is(.hv-selected-copy h3, .hv-stat strong, .hv-game-heading strong, .hv-step strong, .ac-stats strong, .ac-item-heading h4, .vbs-repair-grid h4) {
   color: var(--module-text);
 }
 #view-hypervisor :is(.hv-hero p, .hv-stat small, .hv-stat span, .hv-selected-copy > p, .hv-selected-meta span, .hv-game-path, .hv-step p, .ac-hero-copy p, .ac-stats small, .ac-stats span, .ac-results-header p, .ac-item-heading small, .ac-evidence span, .vbs-hero-copy p, .vbs-test-notice p, .vbs-dse-card p, .vbs-components-header p, .vbs-repair-grid p, .vbs-scan-time) {
@@ -101,7 +101,7 @@
   margin-top: 8px;
   font-size: 10px;
 }
-:root[data-ui-theme="white"] #view-hypervisor :is(.hv-game-card, .ac-item, .vbs-repair-grid article, .hv-module-tabs, .hv-stats, .ac-stats, .hv-log) {
+:root[data-ui-theme="white"] #view-hypervisor :is(.hv-game-card, .ac-item, .vbs-repair-grid article, .hv-stats, .ac-stats, .hv-log) {
   background: var(--panel-soft) !important;
   border-color: var(--line) !important;
 }

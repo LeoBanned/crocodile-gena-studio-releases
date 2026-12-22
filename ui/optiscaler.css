@@ -982,3 +982,24 @@
   .opti-profiles-grid { grid-template-columns: 1fr; }
   .opti-segment.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Per-game Ray Reconstruction tools */
+.hv-module-tabs.rr-tabs { margin: 0 0 0 auto; }
+#rr-tools-label { font: inherit; }
+.rr-head #rr-game {overflow-wrap:anywhere}
+.rr-head #rr-exe {overflow-wrap:anywhere;font-family:Consolas,monospace}
+.rr-head .opti-card-head > div {min-width:0}
+.rr-head button,.rr-card button {flex:none}
+#rr-device,.rr-note,.rr-versions {font-size:13px;color:var(--muted);line-height:1.55}
+#rr-device {color:var(--accent);font-weight:650}
+#rr-device.rr-warning {color:var(--text);border-left:3px solid #e8ad53;padding-left:12px}
+.rr-card {min-width:0}
+.rr-card .opti-card-head h3,.rr-head .opti-card-head h3 {font-size:22px}
+.rr-versions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.rr-versions strong{display:block;color:var(--text);font-size:16px;overflow-wrap:anywhere}
+.rr-path {display:block;white-space:pre-line;overflow-wrap:anywhere;line-height:1.8;background:var(--panel-soft);padding:11px 14px;border:1px solid var(--line);border-radius:10px;font-size:12px}
+.rr-note {margin:0;overflow-wrap:anywhere}
+.rr-actions,.rr-progress {display:flex;align-items:center;gap:12px;margin-top:auto;flex-wrap:wrap}
+.rr-progress {padding:16px 0}
+.rr-progress>div {flex:1;min-width:0;overflow-wrap:anywhere}
+.rr-progress progress {display:block;width:100%;margin-top:8px;accent-color:var(--accent)}

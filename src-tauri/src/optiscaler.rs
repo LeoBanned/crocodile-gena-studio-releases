@@ -39,6 +39,13 @@ pub(crate) const SUPPORTED_PROXIES: &[&str] = &[
 ];
 
 const SKIP_DIRS: &[&str] = &[
+    "_redist",
+    "__redist",
+    "__installer",
+    "__overlay",
+    "_support",
+    "redistributables",
+    "prerequisites",
     ".backup_orig",
     ".cgs-optiscaler-backup",
     "_commonredist",
@@ -608,7 +615,46 @@ fn load_releases_impl(base_dir: &Path, channel: &str, refresh: bool) -> OptiRele
 
 fn read_manifest(dir: &Path) -> Option<OptiManifest> {
     let content = fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
-    serde_json::from_str(&content).ok()
+    let mut manifest: OptiManifest = serde_json::from_str(&content).ok()?;
+    // Resolve a manual rename in memory. Scanning must not write into the game.
+    if let Some(name) = renamed_proxy(dir, &manifest) {
+        for file in &mut manifest.installed_files {
+            if file.eq_ignore_ascii_case(&manifest.proxy_dll) {
+                *file = name.into();
+            }
+        }
+        manifest.proxy_dll = name.into();
+    }
+    Some(manifest)
+}
+
+fn renamed_proxy(dir: &Path, manifest: &OptiManifest) -> Option<&'static str> {
+    let original = validate_proxy_name(&manifest.proxy_dll).ok()?;
+    if !manifest.installed_files.iter().any(|f| f.eq_ignore_ascii_case(original))
+        || dir.join(original).try_exists().ok()?
+        || dir.join(format!("{original}.cgs-disabled")).try_exists().ok()? {
+        return None;
+    }
+    let mut found = None;
+    for &name in SUPPORTED_PROXIES {
+        if name == original { continue; }
+        let active = dir.join(name);
+        let disabled = dir.join(format!("{name}.cgs-disabled"));
+        let path = match (active.try_exists().ok()?, disabled.try_exists().ok()?) {
+            (true, false) => active,
+            (false, true) => disabled,
+            (true, true) => return None,
+            _ => continue,
+        };
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > 128 * 1024 * 1024 { continue; }
+        let bytes = fs::read(path).ok()?;
+        if bytes.starts_with(b"MZ") && contains_bytes(&bytes, b"O\0p\0t\0i\0S\0c\0a\0l\0e\0r\0.\0d\0l\0l\0") {
+            if found.is_some() { return None; }
+            found = Some(name);
+        }
+    }
+    found
 }
 
 fn write_manifest(dir: &Path, manifest: &OptiManifest) -> Result<(), String> {
@@ -631,7 +677,23 @@ fn is_skipped_dir(name: &str) -> bool {
 
 fn is_skipped_exe(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    SKIP_EXE_PREFIXES.iter().any(|p| lower.starts_with(p))
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    let key = exe_key(stem);
+    matches!(key.as_str(),
+        "crocodilehv" | "activationui" | "overlayinjector" | "quicksfv"
+        | "languageselector" | "languagechanger" | "languageswitcher" | "langselector"
+        | "nvprofilefixer" | "crsvideo" | "setup" | "installer" | "install"
+        | "dxsetup" | "ealink" | "ealauncher" | "eadesktop" | "easteamproxy"
+        | "eaclauncher" | "startprotectedgame" | "ue4prereqsetupx64"
+        | "dotnetfx" | "oalinst" | "steamservice" | "unitycrashhandler64"
+        | "vcdeploy" | "bugreporter" | "dxwebsetup" | "dotnet" | "vcinstall"
+        | "vcredistx64" | "vcredistx86" | "epicwebhelper" | "aceservice64" | "acesetup64")
+        || key.ends_with("crashhandler")
+        || key.ends_with("crashuploader")
+        || key.ends_with("dedicatedserver")
+        || key.starts_with("eosbootstrapper")
+        || key.starts_with("eosoverlayrenderer")
+        || SKIP_EXE_PREFIXES.iter().any(|p| lower.starts_with(p))
         || lower.contains("uninstall")
         || lower.contains("crashreport")
         || lower.contains("crashpad")
@@ -647,12 +709,36 @@ fn is_skipped_exe(name: &str) -> bool {
         || (lower.contains("launcher") && lower.contains("prereq"))
 }
 
-fn score_exe(rel_path: &str, file_size: u64, has_optiscaler: bool) -> i64 {
+fn exe_key(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+fn matches_game_title(root: &Path, exe: &Path) -> bool {
+    let Some(title) = root.file_name().and_then(|v| v.to_str()) else { return false };
+    let Some(stem) = exe.file_stem().and_then(|v| v.to_str()) else { return false };
+    let title = exe_key(title);
+    let key = exe_key(stem);
+    !title.is_empty() && key.strip_prefix(&title).is_some_and(|tail|
+        matches!(tail, "" | "x64" | "win64" | "dx11" | "dx12" | "win64shipping" | "wingdkshipping"))
+}
+
+fn score_exe(root: &Path, rel_path: &str, file_size: u64, has_optiscaler: bool) -> i64 {
     let lower = rel_path.to_ascii_lowercase();
     let depth = rel_path.matches(['\\', '/']).count() as i64;
     let mut score: i64 = (file_size / (1024 * 1024)).min(500) as i64;
     if has_optiscaler {
         score += 10_000;
+    }
+    let path = Path::new(rel_path);
+    if matches_game_title(root, path) {
+        score += 1_800;
+    }
+    if let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) {
+        let mut data = stem.to_os_string();
+        data.push("_Data");
+        if root.join(dir).join(data).is_dir() {
+            score += 2_500;
+        }
     }
     if lower.ends_with("-win64-shipping.exe") || lower.ends_with("-wingdk-shipping.exe") {
         score += 2_000;
@@ -685,6 +771,18 @@ fn detect_engine(game_dir: &Path, exes: &[OptiExeCandidate]) -> String {
 }
 
 fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
+    scan_upscaler_dlls(game_dir, false).0
+}
+
+#[path = "ray_reconstruction.rs"]
+pub(crate) mod ray_reconstruction;
+
+#[path = "fg_evidence.rs"]
+mod fg_evidence;
+use fg_evidence::FgEvidence;
+
+fn scan_upscaler_dlls(game_dir: &Path, check_fg: bool) -> (Vec<String>, FgEvidence) {
+    let mut fg = FgEvidence::default();
     let mut has_dlss = false;
     let mut has_fsr = false;
     let mut has_xess = false;
@@ -716,14 +814,18 @@ fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
             // Do not skip "engine" when scanning for upscaler DLLs (UE plugins sit under Engine/Plugins/...)
             name == "engine" || !is_skipped_dir(&name)
         })
-        .flatten()
     {
+        let Ok(entry) = entry else { fg.incomplete = true; continue; };
+        if entry.file_type().is_dir() && entry.depth() == 9 { fg.incomplete = true; }
         if !entry.file_type().is_file() {
             continue;
         }
         let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
         if !lower.ends_with(".dll") {
             continue;
+        }
+        if check_fg {
+            fg.observe_dll(game_dir,entry.path(),&lower);
         }
         if lower.contains("nvngx_dlss")
             || lower.starts_with("sl.dlss")
@@ -746,7 +848,7 @@ fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
         {
             has_xess = true;
         }
-        if has_dlss && has_fsr && has_xess {
+        if has_dlss && has_fsr && has_xess && (!check_fg || fg.has_dlss_fg()) {
             break;
         }
     }
@@ -761,7 +863,7 @@ fn detect_upscaler_tags(game_dir: &Path) -> Vec<String> {
     if has_xess {
         tags.push("XeSS".to_string());
     }
-    tags
+    (tags, fg)
 }
 
 fn infer_upscaler_scan_root(exe_path: &Path, initial_dir: &Path) -> PathBuf {
@@ -775,6 +877,10 @@ fn infer_upscaler_scan_root(exe_path: &Path, initial_dir: &Path) -> PathBuf {
             cur = exe_parent.to_path_buf();
         }
     }
+    game_root_from_directory(cur)
+}
+
+fn game_root_from_directory(mut cur: PathBuf) -> PathBuf {
     // If pointing inside UE/game binary subfolder (e.g. Game/Game/Binaries/Win64), climb up to the game root
     // so Engine/Plugins/... and <Project>/Plugins/DLSS/... are always discovered.
     for _ in 0..3 {
@@ -807,12 +913,12 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || needle.len() > haystack.len() {
         return false;
     }
-    haystack.windows(needle.len()).any(|w| w == needle)
+    memchr::memmem::find(haystack, needle).is_some()
 }
 
 /// Streams a game executable in 1 MiB chunks looking for unambiguous statically-linked
 /// DLSS / FSR / XeSS SDK symbols or DLL references (catches games that compile FSR2/FSR3 statically).
-fn detect_upscalers_in_exe(exe_path: &Path) -> (bool, bool, bool) {
+fn detect_upscalers_in_exe(exe_path: &Path, mut fg: Option<&mut FgEvidence>) -> (bool, bool, bool) {
     const DLSS_SIGS: &[&[u8]] = &[
         b"NVSDK_NGX_D3D12_Init",
         b"NVSDK_NGX_D3D11_Init",
@@ -847,6 +953,7 @@ fn detect_upscalers_in_exe(exe_path: &Path) -> (bool, bool, bool) {
     ];
 
     let Ok(mut file) = fs::File::open(exe_path) else {
+        if let Some(fg) = fg { fg.incomplete = true; }
         return (false, false, false);
     };
     const CHUNK: usize = 1024 * 1024;
@@ -860,6 +967,7 @@ fn detect_upscalers_in_exe(exe_path: &Path) -> (bool, bool, bool) {
     let mut has_fsr = false;
     let mut has_xess = false;
 
+    let expected_len = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
     while total_read < MAX_SCAN {
         let Ok(n) = file.read(&mut buf[tail_len..tail_len + CHUNK]) else {
             break;
@@ -880,7 +988,10 @@ fn detect_upscalers_in_exe(exe_path: &Path) -> (bool, bool, bool) {
         if !has_xess && XESS_SIGS.iter().any(|sig| contains_bytes(slice, sig)) {
             has_xess = true;
         }
-        if has_dlss && has_fsr && has_xess {
+        if let Some(evidence) = fg.as_deref_mut() {
+            evidence.observe_exe(slice);
+        }
+        if has_dlss && has_fsr && has_xess && fg.is_none() {
             break;
         }
 
@@ -889,18 +1000,26 @@ fn detect_upscalers_in_exe(exe_path: &Path) -> (bool, bool, bool) {
         tail_len = keep;
     }
 
+    if let Some(evidence) = fg {
+        evidence.incomplete |= total_read == 0 || total_read < expected_len;
+    }
     (has_dlss, has_fsr, has_xess)
 }
 
 fn detect_upscalers_deep(initial_dir: &Path, exe_path: &Path) -> Vec<String> {
+    scan_game_graphics(initial_dir, exe_path, false).0
+}
+
+fn scan_game_graphics(initial_dir: &Path, exe_path: &Path, check_fg: bool) -> (Vec<String>, FgEvidence) {
     let scan_root = infer_upscaler_scan_root(exe_path, initial_dir);
-    let mut tags = detect_upscaler_tags(&scan_root);
+    let (mut tags, mut fg) = scan_upscaler_dlls(&scan_root, check_fg);
     let mut has_dlss = tags.iter().any(|t| t == "DLSS");
     let mut has_fsr = tags.iter().any(|t| t == "FSR");
     let mut has_xess = tags.iter().any(|t| t == "XeSS");
 
-    if !(has_dlss && has_fsr && has_xess) {
-        let (exe_dlss, exe_fsr, exe_xess) = detect_upscalers_in_exe(exe_path);
+    let needs_fg = check_fg && !fg.has_dlss_fg();
+    if needs_fg || !(has_dlss && has_fsr && has_xess) {
+        let (exe_dlss, exe_fsr, exe_xess) = detect_upscalers_in_exe(exe_path, needs_fg.then_some(&mut fg));
         has_dlss |= exe_dlss;
         has_fsr |= exe_fsr;
         has_xess |= exe_xess;
@@ -916,7 +1035,7 @@ fn detect_upscalers_deep(initial_dir: &Path, exe_path: &Path) -> Vec<String> {
     if has_xess {
         tags.push("XeSS".to_string());
     }
-    tags
+    (tags, fg)
 }
 
 fn detect_upscalers(game_dir: &Path) -> Vec<String> {
@@ -1113,7 +1232,7 @@ fn detect_vulkan_game(game_dir: &Path, selected_exe: Option<&Path>) -> bool {
             return true;
         }
         if lower.ends_with(".exe")
-            && !SKIP_EXE_PREFIXES.iter().any(|p| lower.starts_with(p))
+            && !is_skipped_exe(&lower)
             && entry.metadata().map(|m| m.len() >= 256 * 1024).unwrap_or(false)
             && pe_imports_vulkan_only(entry.path())
         {
@@ -1372,13 +1491,44 @@ pub(crate) fn patch_optiscaler_ini(base_content: &str, config: &OptiConfig) -> S
     joined
 }
 
+// The launcher, its versioned updater directory and the UE bootstrapper are
+// separate from the rendering process. Only follow the known client layout.
+fn silver_palace_client(input: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut root = input;
+    if input.is_file() {
+        let name = input.file_name()?.to_str()?.to_ascii_lowercase();
+        root = input.parent()?;
+        match name.as_str() {
+            "silverpalacelauncherglobal.exe" => {
+                let version = root.file_name()?.to_str()?;
+                if version.split('.').all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+                    root = root.parent()?;
+                }
+            }
+            "launcher.exe" | "silverpalaceclient.exe" => {}
+            _ => return None,
+        }
+    }
+    let client = Path::new("SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe");
+    let dir = if root.join("Launcher.exe").is_file()
+        && root.file_name()?.eq_ignore_ascii_case("SilverPalaceLauncherGlobal") {
+        root.join("Silver Palace")
+    } else {
+        root.to_path_buf()
+    };
+    let exe = dir.join(client);
+    (exe.is_file() && dir.join("SilverPalaceClient.exe").is_file()).then_some((dir, exe))
+}
+
 fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
     let raw = PathBuf::from(input_path.trim());
     if !raw.exists() {
         return Err("Указанный путь не существует".into());
     }
 
-    let (game_dir, explicit_exe) = if raw.is_file() {
+    let (game_dir, explicit_exe) = if let Some((dir, client)) = silver_palace_client(&raw) {
+        (dir, Some(client))
+    } else if raw.is_file() {
         let parent = raw
             .parent()
             .ok_or("Не удалось определить папку выбранного EXE")?
@@ -1392,7 +1542,13 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
     for entry in WalkDir::new(&game_dir)
         .max_depth(6)
         .into_iter()
-        .filter_entry(|e| !e.file_type().is_dir() || !is_skipped_dir(&e.file_name().to_string_lossy()))
+        .filter_entry(|e| {
+            if e.depth() == 0 || !e.file_type().is_dir() { return true; }
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            !is_skipped_dir(&name) && !matches!(name.as_str(),
+                "support" | "installscript" | "directxredist" | "vcredist" |
+                "optiscaler" | "crashreports" | "dotnetredist" | "_installer")
+        })
         .flatten()
     {
         if !entry.file_type().is_file() {
@@ -1421,7 +1577,7 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
         let has_ini = install_dir.join(INI_FILE).is_file();
         let has_opti = manifest.is_some() || has_ini;
         let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-        let mut s = score_exe(&rel, size, has_opti);
+        let mut s = score_exe(&game_dir, &rel, size, has_opti);
         if explicit_exe.as_deref() == Some(path) {
             s += 50_000;
         }
@@ -1437,7 +1593,7 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
         scored.push((s, candidate));
     }
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
     let mut exes: Vec<OptiExeCandidate> = scored.into_iter().map(|(_, c)| c).collect();
 
     // For Unreal Engine games with a real Win64/WinGDK Shipping executable, drop root bootstrap stubs
@@ -1446,8 +1602,6 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
         let l = e.relative_path.to_ascii_lowercase();
         l.ends_with("-win64-shipping.exe")
             || l.ends_with("-wingdk-shipping.exe")
-            || l.contains("binaries\\win64\\")
-            || l.contains("binaries/win64/")
     });
     if has_ue_shipping {
         let explicit_str = explicit_exe.as_ref().map(|p| display_path(p));
@@ -1507,7 +1661,7 @@ fn inspect_game_impl(input_path: &str) -> Result<OptiInspectResult, String> {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.eq_ignore_ascii_case(OPTIPATCHER_ASI_NAME));
-                is_asi && !is_bundled_patcher
+                is_asi && !is_bundled_patcher && !is_legacy_babaneural(&path)
             });
     let fg_plugins_installed = mfg_unlocker_installed
         || has_fg_asi
@@ -1641,12 +1795,10 @@ fn scan_badges_impl(game_dirs: &[String]) -> Vec<OptiGameBadge> {
                     }
                     let name = entry.file_name().to_string_lossy();
                     if name.eq_ignore_ascii_case(MANIFEST_FILE) {
-                        if let Ok(text) = fs::read_to_string(entry.path()) {
-                            if let Ok(m) = serde_json::from_str::<OptiManifest>(&text) {
-                                let dir = entry.path().parent().unwrap_or(root).to_path_buf();
-                                found_manifest = Some((m, dir));
-                                break;
-                            }
+                        let dir = entry.path().parent().unwrap_or(root);
+                        if let Some(m) = read_manifest(dir) {
+                            found_manifest = Some((m, dir.to_path_buf()));
+                            break;
                         }
                     } else if name.eq_ignore_ascii_case(INI_FILE) && found_unmanaged_dir.is_none() {
                         found_unmanaged_dir = Some(entry.path().parent().unwrap_or(root).to_path_buf());
@@ -2245,9 +2397,17 @@ fn find_optiscaler_root(staging: &Path) -> Result<(PathBuf, PathBuf), String> {
     })
 }
 
+// Older archives can bundle the standalone plugin alongside the built-in feature.
+fn is_legacy_babaneural(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("BabaNeural.asi") || name.eq_ignore_ascii_case("BabaNeural.log")
+    })
+}
+
 fn should_skip_package_file(rel: &Path) -> bool {
     let lower = rel.to_string_lossy().to_ascii_lowercase();
-    if lower.ends_with(".bat")
+    if is_legacy_babaneural(rel)
+        || lower.ends_with(".bat")
         || lower.ends_with(".cmd")
         || lower.ends_with(".ps1")
         || lower.ends_with(".sh")
@@ -2275,6 +2435,13 @@ fn uninstall_in_dir(
         return Ok(Vec::new());
     };
 
+    smart_menu::ensure_active(install_dir, &manifest)?;
+    if install_dir.join(".cgs-rr-lock").exists() {
+        return Err("Дождитесь завершения операции Ray Reconstruction".into());
+    }
+    if !preserve_addons {
+        ray_reconstruction::remove_managed(install_dir)?;
+    }
     let mut preserved = Vec::new();
     for rel_str in &manifest.installed_files {
         let rel = Path::new(rel_str);
@@ -2593,7 +2760,7 @@ fn install_optiscaler_impl(
                 continue;
             };
             let rel = Path::new("optiscaler").join("streamline").join(sub_rel);
-            if !is_safe_relative_path(&rel) {
+            if !is_safe_relative_path(&rel) || is_legacy_babaneural(&rel) {
                 continue;
             }
             let rel_norm = rel.to_string_lossy().replace('\\', "/");
@@ -2664,7 +2831,23 @@ fn install_optiscaler_impl(
         }
     }
 
-    // 4. Write manifest
+    // Older, unmanaged copies survive updates. Keep them in the normal
+    // backup so uninstall can restore the user's original files.
+    let plugins = install_dir.join("optiscaler/plugins");
+    for entry in fs::read_dir(&plugins).map_err(|e| format!("{}: {e}", plugins.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !is_legacy_babaneural(&entry.path())
+            || !entry.file_type().map_err(|e| e.to_string())?.is_file()
+        {
+            continue;
+        }
+        let rel = Path::new("optiscaler/plugins").join(entry.file_name());
+        backup_if_exists(&install_dir, &backup_root, &rel, &mut backed_up_files, &mut logs)?;
+        fs::remove_file(entry.path())
+            .map_err(|e| format!("Не удалось отключить {}: {e}", rel.display()))?;
+    }
+
+    // Write manifest
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -4163,6 +4346,9 @@ const CTX_HV_EXE_KEY: &str = "Software\\Classes\\*\\shell\\CrocodileGenaHypervis
 const CTX_HV_EXE_LEGACY_KEY: &str = "Software\\Classes\\exefile\\shell\\CrocodileGenaHypervisor";
 
 #[cfg(windows)]
+const CTX_SMART_EXE_KEY: &str = r"Software\Classes\exefile\shell\CrocodileGenaShortcut";
+
+#[cfg(windows)]
 const CTX_SHORTCUT_ROOTS: &[&str] = &[
     "Software\\Classes\\InternetShortcut\\shell\\CrocodileGenaShortcut",
     "Software\\Classes\\lnkfile\\shell\\CrocodileGenaShortcut",
@@ -4240,8 +4426,9 @@ fn ctx_suffix_to_action(suffix: &str) -> Option<&'static str> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OptiContextMenuConfig {
+    #[serde(default)]
+    pub smart: bool,
     pub optiscaler_folder: bool,
-    pub hypervisor_exe: bool,
     pub desktop_shortcuts: bool,
     #[serde(default = "default_true")]
     pub folder_no_fg: bool,
@@ -4272,8 +4459,8 @@ pub(crate) struct OptiContextMenuConfig {
 impl Default for OptiContextMenuConfig {
     fn default() -> Self {
         Self {
+            smart: false,
             optiscaler_folder: false,
-            hypervisor_exe: false,
             desktop_shortcuts: false,
             folder_no_fg: true,
             folder_with_fg: true,
@@ -4322,13 +4509,23 @@ fn context_menu_config_impl() -> OptiContextMenuConfig {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let folder_base = format!("Software\\Classes\\Directory\\Background\\shell\\{CTX_MENU_KEY}");
     let optiscaler_folder = hkcu.open_subkey(&folder_base).is_ok();
-    let hypervisor_exe = hkcu.open_subkey(CTX_HV_EXE_KEY).is_ok()
-        || hkcu.open_subkey(CTX_HV_EXE_LEGACY_KEY).is_ok();
     let sc_root = CTX_SHORTCUT_ROOTS
         .iter()
         .find(|&&r| hkcu.open_subkey(r).is_ok())
         .copied();
     let desktop_shortcuts = sc_root.is_some();
+    for root in sc_root.into_iter().chain(std::iter::once(folder_base.as_str())) {
+        if let Some(mut cfg) = hkcu.open_subkey(root).ok()
+            .and_then(|k| k.get_value::<String, _>("SmartConfig").ok())
+            .and_then(|s| serde_json::from_str::<OptiContextMenuConfig>(&s).ok()) {
+            cfg.smart = true;
+            cfg.desktop_shortcuts = desktop_shortcuts;
+            // Restore missing folder registrations from the saved smart menu settings.
+            cfg.optiscaler_folder = optiscaler_folder || (cfg.optiscaler_folder &&
+                (cfg.folder_no_fg || cfg.folder_with_fg || cfg.folder_update || cfg.folder_uninstall || cfg.shortcut_hv_add || cfg.shortcut_backup_saves));
+            return cfg;
+        }
+    }
 
     let folder_actions = if optiscaler_folder {
         read_submenu_actions(&hkcu, &folder_base)
@@ -4382,8 +4579,8 @@ fn context_menu_config_impl() -> OptiContextMenuConfig {
     let item_order = normalize_ctx_order(&raw_order);
 
     OptiContextMenuConfig {
+        smart: false,
         optiscaler_folder,
-        hypervisor_exe,
         desktop_shortcuts,
         folder_no_fg,
         folder_with_fg,
@@ -4463,12 +4660,28 @@ fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiConte
     let icon_val = format!("{exe_str},0");
     let order = normalize_ctx_order(&cfg.item_order);
 
+    let write_smart = |root: &str, arg: &str| -> Result<(), String> {
+        delete_reg_tree_if_exists(&hkcu, root)?;
+        let write = || -> std::io::Result<()> {
+            let (key, _) = hkcu.create_subkey(root)?;
+            key.set_value("MUIVerb", &"Crocodile Gena Studio")?;
+            key.set_value("Icon", &icon_val)?;
+            key.set_value("MultiSelectModel", &"Single")?;
+            key.set_value("SmartConfig", &serde_json::to_string(cfg)?)?;
+            let (cmd, _) = key.create_subkey("command")?;
+            cmd.set_value("", &format!("\"{exe_str}\" --smart-menu \"{arg}\""))
+        };
+        write().map_err(|e| format!("Ошибка записи меню: {e}"))
+    };
+
     // 1. Folder right-click submenu (OptiScaler)
     let any_folder_item =
-        cfg.folder_no_fg || cfg.folder_with_fg || cfg.folder_update || cfg.folder_uninstall;
+        cfg.folder_no_fg || cfg.folder_with_fg || cfg.folder_update || cfg.folder_uninstall
+            || (cfg.smart && (cfg.shortcut_hv_add || cfg.shortcut_backup_saves));
     if cfg.optiscaler_folder && any_folder_item {
         for (root, dir_arg) in CTX_MENU_ROOTS {
             let base_path = format!("{root}\\{CTX_MENU_KEY}");
+            if cfg.smart { write_smart(&base_path, dir_arg)?; continue; }
             let mut items: Vec<(String, &str, String, bool)> = Vec::new();
             let mut prev_group: Option<u8> = None;
             for action in &order {
@@ -4513,23 +4726,15 @@ fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiConte
         }
     }
 
-    // 2. .exe right-click -> Add to Hypervisor (registered under *\shell with AppliesTo=.exe
-    // so Windows never leaks it onto .lnk shortcuts pointing to .exe files)
-    let _ = delete_reg_tree_if_exists(&hkcu, CTX_HV_EXE_LEGACY_KEY);
-    if cfg.hypervisor_exe {
-        let _ = hkcu.delete_subkey_all(CTX_HV_EXE_KEY);
-        let (hv_key, _) = hkcu
-            .create_subkey(CTX_HV_EXE_KEY)
-            .map_err(|e| format!("Не удалось записать пункт меню для .exe: {e}"))?;
-        let _ = hv_key.set_value("MUIVerb", &"Добавить в Гипервизор (Crocodile-HV)");
-        let _ = hv_key.set_value("Icon", &icon_val);
-        let _ = hv_key.set_value("AppliesTo", &"System.FileExtension:=\".exe\"");
-        let (hv_cmd_key, _) = hkcu
-            .create_subkey(format!("{CTX_HV_EXE_KEY}\\command"))
-            .map_err(|e| format!("Не удалось записать команду для .exe: {e}"))?;
-        hv_cmd_key
-            .set_value("", &format!("\"{exe_str}\" --hv-add-exe \"%1\""))
-            .map_err(|e| format!("Не удалось сохранить команду для .exe: {e}"))?;
+    delete_reg_tree_if_exists(&hkcu, CTX_HV_EXE_LEGACY_KEY)?;
+    if cfg.desktop_shortcuts && cfg.shortcut_hv_add {
+        let (key, _) = hkcu.create_subkey(CTX_HV_EXE_KEY).map_err(|e| e.to_string())?;
+        key.set_value("MUIVerb", &"Добавить в Гипервизор (Crocodile-HV)").map_err(|e| e.to_string())?;
+        key.set_value("Icon", &icon_val).map_err(|e| e.to_string())?;
+        key.set_value("AppliesTo", &r#"System.FileExtension:=".exe""#).map_err(|e| e.to_string())?;
+        key.set_value("MultiSelectModel", &"Single").map_err(|e| e.to_string())?;
+        let (cmd, _) = key.create_subkey("command").map_err(|e| e.to_string())?;
+        cmd.set_value("", &format!("\"{exe_str}\" --hv-add-exe \"%1\"")).map_err(|e| e.to_string())?;
     } else {
         delete_reg_tree_if_exists(&hkcu, CTX_HV_EXE_KEY)?;
     }
@@ -4542,6 +4747,11 @@ fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiConte
         || cfg.shortcut_hv_add
         || cfg.shortcut_backup_saves
         || cfg.shortcut_open_game_dir;
+    if cfg.smart && cfg.desktop_shortcuts && any_shortcut_item {
+        write_smart(CTX_SMART_EXE_KEY, "%1")?;
+    } else {
+        delete_reg_tree_if_exists(&hkcu, CTX_SMART_EXE_KEY)?;
+    }
     if cfg.desktop_shortcuts && any_shortcut_item {
         let mut items: Vec<(String, &str, String, bool)> = Vec::new();
         let mut prev_group: Option<u8> = None;
@@ -4595,6 +4805,7 @@ fn set_context_menu_config_impl(cfg: &OptiContextMenuConfig) -> Result<OptiConte
             }
         }
         for root_path in CTX_SHORTCUT_ROOTS {
+            if cfg.smart { write_smart(root_path, "%1")?; continue; }
             write_submenu(&hkcu, root_path, "Crocodile Gena Studio", &icon_val, &items)?;
         }
     } else {
@@ -4631,24 +4842,40 @@ fn context_menu_needs_refresh(cfg: &OptiContextMenuConfig) -> bool {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
 
     if cfg.optiscaler_folder {
-        for (root, _) in CTX_MENU_ROOTS {
+        for (root, arg) in CTX_MENU_ROOTS {
             let base = format!("{root}\\{CTX_MENU_KEY}");
+            if cfg.smart {
+                let cmd = hkcu.open_subkey(format!("{base}\\command")).ok()
+                    .and_then(|k| k.get_value::<String, _>("").ok());
+                if cmd != Some(format!("\"{}\" --smart-menu \"{arg}\"", display_path(&exe_path))) {
+                    return true;
+                }
+            }
             if !reg_icon_matches(&hkcu, &base, &expected_icon) {
                 return true;
             }
         }
     }
 
-    if cfg.hypervisor_exe {
-        if hkcu.open_subkey(CTX_HV_EXE_LEGACY_KEY).is_ok() {
+    if cfg.smart && cfg.desktop_shortcuts {
+        let cmd = hkcu.open_subkey(format!(r"{CTX_SMART_EXE_KEY}\command")).ok()
+            .and_then(|k| k.get_value::<String, _>("").ok());
+        if cmd != Some(format!("\"{}\" --smart-menu \"%1\"", display_path(&exe_path)))
+            || !reg_icon_matches(&hkcu, CTX_SMART_EXE_KEY, &expected_icon) {
             return true;
         }
-        let has_applies_to = hkcu
-            .open_subkey(CTX_HV_EXE_KEY)
-            .ok()
-            .and_then(|k| k.get_value::<String, _>("AppliesTo").ok())
-            .is_some();
-        if !reg_icon_matches(&hkcu, CTX_HV_EXE_KEY, &expected_icon) || !has_applies_to {
+    } else if hkcu.open_subkey(CTX_SMART_EXE_KEY).is_ok() {
+        return true;
+    }
+    let hv_enabled = cfg.desktop_shortcuts && cfg.shortcut_hv_add;
+    let hv = hkcu.open_subkey(CTX_HV_EXE_KEY).ok();
+    if hkcu.open_subkey(CTX_HV_EXE_LEGACY_KEY).is_ok() || hv_enabled != hv.is_some() {
+        return true;
+    }
+    if let Some(key) = hv {
+        let cmd = key.open_subkey("command").ok().and_then(|k| k.get_value::<String, _>("").ok());
+        if cmd != Some(format!("\"{}\" --hv-add-exe \"%1\"", display_path(&exe_path)))
+            || key.get_value::<String, _>("AppliesTo").ok().as_deref() != Some(r#"System.FileExtension:=".exe""#) {
             return true;
         }
     }
@@ -4660,7 +4887,7 @@ fn context_menu_needs_refresh(cfg: &OptiContextMenuConfig) -> bool {
             if !reg_icon_matches(&hkcu, root, &expected_icon) {
                 return true;
             }
-            if multi_group {
+            if multi_group && !cfg.smart {
                 let has_sep = hkcu
                     .open_subkey(format!("{root}\\shell"))
                     .ok()
@@ -4692,7 +4919,7 @@ fn context_menu_needs_refresh(_cfg: &OptiContextMenuConfig) -> bool {
 
 pub(crate) fn refresh_context_menu_if_enabled() {
     let cfg = context_menu_config_impl();
-    if (cfg.optiscaler_folder || cfg.hypervisor_exe || cfg.desktop_shortcuts)
+    if (cfg.optiscaler_folder || cfg.desktop_shortcuts)
         && context_menu_needs_refresh(&cfg)
     {
         let _ = set_context_menu_config_impl(&cfg);
@@ -4714,19 +4941,18 @@ pub(crate) fn optiscaler_set_context_menu_config(
 #[tauri::command]
 pub(crate) fn optiscaler_context_menu_status() -> bool {
     let cfg = context_menu_config_impl();
-    cfg.optiscaler_folder || cfg.hypervisor_exe || cfg.desktop_shortcuts
+    cfg.optiscaler_folder || cfg.desktop_shortcuts
 }
 
 #[tauri::command]
 pub(crate) fn optiscaler_set_context_menu(enabled: bool) -> Result<bool, String> {
     let cfg = OptiContextMenuConfig {
         optiscaler_folder: enabled,
-        hypervisor_exe: enabled,
         desktop_shortcuts: enabled,
         ..OptiContextMenuConfig::default()
     };
     let next = set_context_menu_config_impl(&cfg)?;
-    Ok(next.optiscaler_folder || next.hypervisor_exe || next.desktop_shortcuts)
+    Ok(next.optiscaler_folder || next.desktop_shortcuts)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -4781,23 +5007,31 @@ pub(crate) fn try_handle_instant_cli_action() -> bool {
     } else {
         target
     };
-    if !folder.is_dir() {
-        return false;
+    open_game_folder(folder).is_ok()
+}
+
+fn open_game_folder(folder: &Path) -> Result<(), String> {
+    if !folder.is_dir() || !folder.is_absolute() {
+        return Err("Папка игры не найдена".into());
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer.exe")
+        std::process::Command::new("explorer.exe")
             .arg(folder)
             .creation_flags(0x08000000)
-            .spawn();
-        return true;
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Не удалось открыть папку игры: {e}"))
     }
     #[cfg(not(windows))]
     {
-        false
+        Err("Проводник доступен только в Windows".into())
     }
 }
+
+#[path = "smart_menu.rs"]
+pub(crate) mod smart_menu;
 
 pub(crate) fn parse_cli_quick_action() -> Option<OptiQuickAction> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -4805,6 +5039,12 @@ pub(crate) fn parse_cli_quick_action() -> Option<OptiQuickAction> {
         return None;
     }
 
+    if args.first().is_some_and(|s| s == "--smart-menu") {
+        return Some(OptiQuickAction {
+            mode: "smart".into(), dir: args.get(1)?.clone(),
+            preset: None, proxy: "auto".into(),
+        });
+    }
     let mut preset: Option<String> = None;
     let mut proxy = "dxgi.dll".to_string();
     let mut dir: Option<String> = None;
@@ -5014,6 +5254,7 @@ fn resolve_shortcut_if_needed(raw_path: &str) -> Result<String, String> {
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
 
+    if path.is_dir() { return Ok(trimmed.to_string()); }
     if ext == "url" {
         let content = fs::read_to_string(path)
             .map_err(|e| format!("Не удалось прочитать ярлык .url: {e}"))?;
@@ -5041,9 +5282,18 @@ fn resolve_shortcut_if_needed(raw_path: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+fn checked_quick_game(dir: &str, expected: Option<&str>) -> Result<OptiInspectResult, String> {
+    let game = if expected.is_some() { smart_menu::inspect_menu_target(dir)? } else { inspect_game_impl(dir)? };
+    if expected.is_some() && game.selected_exe.as_deref() != expected {
+        return Err("Игровой EXE изменился. Откройте меню заново.".into());
+    }
+    Ok(game)
+}
+
 fn run_quick_preset(
     base_dir: &Path,
     dir: &str,
+    expected: Option<&str>,
     preset: &str,
     proxy: &str,
     app: Option<&AppHandle>,
@@ -5052,14 +5302,14 @@ fn run_quick_preset(
         return Err(format!("Неизвестный профиль: {preset}"));
     }
     emit_progress(app, "inspect", "Поиск исполняемого файла игры…", 0, 0, 0.0);
-    let inspected = inspect_game_impl(dir)?;
+    let inspected = checked_quick_game(dir, expected)?;
     let exe_path = inspected
         .selected_exe
         .clone()
         .ok_or("В выбранной папке не найден исполняемый файл игры (.exe).")?;
 
     emit_progress(app, "inspect", "Проверка встроенных апскейлеров (DLSS / FSR / XeSS)…", 0, 0, 0.0);
-    let detected_upscalers = detect_upscalers_deep(Path::new(dir), Path::new(&exe_path));
+    let detected_upscalers = detect_upscalers_deep(Path::new(&inspected.game_dir), Path::new(&exe_path));
     if !inspected.installed && detected_upscalers.is_empty() {
         return Err(
             "В этой игре не найдено ни одного встроенного апскейлера (DLSS, FSR или XeSS — проверены все DLL и исполняемый файл). OptiScaler работает только в играх, где есть хотя бы один апскейлер."
@@ -5223,10 +5473,11 @@ fn run_quick_preset(
 fn run_quick_update(
     base_dir: &Path,
     dir: &str,
+    expected: Option<&str>,
     app: Option<&AppHandle>,
 ) -> Result<OptiQuickResult, String> {
     emit_progress(app, "inspect", "Проверка установленных версий…", 0, 0, 0.0);
-    let inspected = inspect_game_impl(dir)?;
+    let inspected = checked_quick_game(dir, expected)?;
     if !inspected.installed {
         return Err("OptiScaler в этой папке не установлен. Сначала выберите «Установить: БЕЗ FG» или «С FG».".into());
     }
@@ -5443,9 +5694,10 @@ fn run_quick_update(
     })
 }
 
-fn run_quick_uninstall(dir: &str, app: Option<&AppHandle>) -> Result<OptiQuickResult, String> {
+fn run_quick_uninstall(dir: &str, expected: Option<&str>, app: Option<&AppHandle>) -> Result<OptiQuickResult, String> {
     emit_progress(app, "install", "Удаление OptiScaler и восстановление файлов…", 0, 0, 0.0);
-    let target = match inspect_game_impl(dir) {
+    let target = match checked_quick_game(dir, expected) {
+        Err(e) if expected.is_some() => return Err(e),
         Ok(inspected) => inspected.selected_exe.unwrap_or_else(|| dir.to_string()),
         Err(_) => dir.to_string(),
     };
@@ -5524,57 +5776,7 @@ fn run_quick_backup_saves(
     app: Option<&AppHandle>,
 ) -> Result<OptiQuickResult, String> {
     emit_progress(app, "inspect", "Поиск папок сохранений игры…", 0, 0, 0.0);
-    let trimmed = shortcut_path.trim().trim_matches('"');
-    let path = Path::new(trimmed);
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    let fallback_name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Game")
-        .trim()
-        .to_string();
-
-    let (game_name, appid, game_dir): (String, Option<u64>, Option<PathBuf>) = if ext == "url" {
-        let content = fs::read_to_string(path)
-            .map_err(|e| format!("Не удалось прочитать ярлык .url: {e}"))?;
-        let appid = parse_steam_url_appid(&content);
-        let mut resolved_name = fallback_name;
-        let mut resolved_dir = None;
-        if let Some(id) = appid {
-            let steam = crate::luatools::resolve_steam_path(None);
-            if let Ok(scan) = crate::steam_library::scan_libraries(steam.as_deref(), None) {
-                if let Some(game) = scan.games.into_iter().find(|g| g.appid == id) {
-                    if !game.name.trim().is_empty() {
-                        resolved_name = game.name;
-                    }
-                    resolved_dir = Some(PathBuf::from(game.game_dir));
-                }
-            }
-        }
-        (resolved_name, appid, resolved_dir)
-    } else if ext == "lnk" {
-        let target_dir = resolve_lnk_target(path).ok().map(|target| {
-            if target.is_file() {
-                target.parent().map(Path::to_path_buf).unwrap_or(target)
-            } else {
-                target
-            }
-        });
-        (fallback_name, None, target_dir)
-    } else if path.is_dir() {
-        (fallback_name, None, Some(path.to_path_buf()))
-    } else {
-        (
-            fallback_name,
-            None,
-            path.parent().map(Path::to_path_buf),
-        )
-    };
-
+    let (game_name, appid, game_dir) = shortcut_save_target(shortcut_path)?;
     emit_progress(
         app,
         "install",
@@ -5643,6 +5845,15 @@ pub(crate) async fn optiscaler_run_quick_action(
         .ok()
         .and_then(|g| g.clone())
         .ok_or("Не переданы параметры быстрого действия")?;
+    if action.mode == "smart" { return Err("Выберите действие в меню".into()); }
+    execute_quick_action(app, action, None).await
+}
+
+async fn execute_quick_action(
+    app: AppHandle,
+    action: OptiQuickAction,
+    expected_target: Option<(String, Option<String>)>,
+) -> Result<OptiQuickResult, String> {
     if action.dir.trim().is_empty() {
         return Err("Не передан путь к игре.".into());
     }
@@ -5659,16 +5870,26 @@ pub(crate) async fn optiscaler_run_quick_action(
         .map_err(|e| format!("Не удалось определить папку данных приложения: {e}"))?;
     let app_handle = app.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
-        if action.mode == "backup_saves" {
+        let resolved_target = if action.mode == "backup_saves" && expected_target.is_none() {
             return run_quick_backup_saves(&action.dir, Some(&app_handle));
+        } else {
+            resolve_shortcut_if_needed(&action.dir)?
+        };
+        if expected_target.as_ref().is_some_and(|(path, _)| path != &resolved_target) {
+            return Err("Ярлык изменился. Откройте меню заново.".into());
         }
-        let resolved_target = resolve_shortcut_if_needed(&action.dir)?;
+        let expected = expected_target.as_ref().and_then(|(_, exe)| exe.as_deref());
+        if expected_target.is_some() && expected.is_none()
+            && matches!(action.mode.as_str(), "uninstall" | "update" | "preset" | "hv_add_shortcut") {
+            return Err("Не найден игровой EXE.".into());
+        }
         if action.mode == "open_game_dir" {
             return Err("Не удалось открыть папку игры.".into());
         }
         match action.mode.as_str() {
-            "uninstall" => run_quick_uninstall(&resolved_target, Some(&app_handle)),
-            "update" => run_quick_update(&base_dir, &resolved_target, Some(&app_handle)),
+            "backup_saves" => run_quick_backup_saves(&action.dir, Some(&app_handle)),
+            "uninstall" => run_quick_uninstall(&resolved_target, expected, Some(&app_handle)),
+            "update" => run_quick_update(&base_dir, &resolved_target, expected, Some(&app_handle)),
             "hv_add" => run_quick_hv_add(app_handle, &resolved_target),
             "hv_add_shortcut" => {
                 let path = Path::new(&resolved_target);
@@ -5677,17 +5898,18 @@ pub(crate) async fn optiscaler_run_quick_action(
                 {
                     resolved_target
                 } else {
-                    let inspected = inspect_game_impl(&resolved_target)?;
+                    let inspected = checked_quick_game(&resolved_target, expected)?;
                     inspected
                         .selected_exe
-                        .ok_or("Не удалось найти исполняемый файл игры (.exe) по этому ярлыку.")?
+                        .ok_or("Не удалось найти исполняемый файл игры (.exe).")?
                 };
                 run_quick_hv_add(app_handle, &exe_str)
             }
-            _ => {
+            "preset" => {
                 let preset = action.preset.as_deref().unwrap_or("no_fg");
-                run_quick_preset(&base_dir, &resolved_target, preset, &action.proxy, Some(&app_handle))
+                run_quick_preset(&base_dir, &resolved_target, expected, preset, &action.proxy, Some(&app_handle))
             }
+            _ => Err("Неизвестная команда".into()),
         }
     })
     .await
@@ -5748,6 +5970,10 @@ mod tests {
         zip.write_all(b"xess-runtime").unwrap();
         zip.start_file("setup_windows.bat", opts).unwrap();
         zip.write_all(b"@echo off").unwrap();
+        for name in ["BabaNeural.asi", "BABANEURAL.LOG", "BabaNeural.ini"] {
+            zip.start_file(format!("optiscaler/plugins/{name}"), opts).unwrap();
+            zip.write_all(b"test plugin").unwrap();
+        }
         zip.finish().unwrap();
     }
 
@@ -5831,6 +6057,7 @@ mod tests {
         let cached_sl = temp.path().join("optiscaler").join("streamline");
         fs::create_dir_all(&cached_sl).unwrap();
         fs::write(cached_sl.join("sl.interposer.dll"), b"sl-interposer").unwrap();
+        fs::write(cached_sl.join("babaneural.ASI"), b"old plugin").unwrap();
         fs::write(cached_sl.join("nvngx_dlss.dll"), b"sl-dlss").unwrap();
         let cached_xess_fg = temp.path().join("optiscaler").join("libxess_fg");
         fs::create_dir_all(&cached_xess_fg).unwrap();
@@ -5876,6 +6103,12 @@ mod tests {
         );
         assert!(temp.path().join("optiscaler").join("streamline").join("sl.interposer.dll").is_file());
         assert!(bin_dir.join("optiscaler").join("plugins").join("OptiPatcher.asi").is_file());
+        let plugins = bin_dir.join("optiscaler/plugins");
+        assert!(!plugins.join("BabaNeural.asi").exists());
+        assert!(!plugins.join("BABANEURAL.LOG").exists());
+        assert!(plugins.join("BabaNeural.ini").is_file());
+        assert!(!should_skip_package_file(Path::new("optiscaler/plugins/OtherPlugin.asi")));
+        assert!(!bin_dir.join("optiscaler/streamline/babaneural.ASI").exists());
         assert!(fs::read_to_string(bin_dir.join(INI_FILE)).unwrap().contains("LoadAsiPlugins=true"));
         let post_install = inspect_game_impl(&game_dir.to_string_lossy()).unwrap();
         assert!(!post_install.fg_plugins_installed);
@@ -5883,24 +6116,23 @@ mod tests {
         assert!(!bin_dir.join("setup_windows.bat").exists());
 
         // Switch proxy to winmm.dll -> restores original dxgi.dll and installs winmm.dll
-        let res2 = install_optiscaler_impl(
-            temp.path(),
-            &OptiInstallRequest {
-                exe_path: exe_path.to_string_lossy().into(),
-                channel: "local".into(),
-                version: "v0.7.7".into(),
-                asset_name: None,
-                download_url: None,
-                local_archive_path: Some(archive_path.to_string_lossy().into()),
-                proxy_dll: "winmm.dll".into(),
-                config: OptiConfig::default(),
-            },
-            None,
-        )
-        .unwrap();
+        let switch_request = OptiInstallRequest {
+            exe_path: exe_path.to_string_lossy().into(),
+            channel: "local".into(),
+            version: "v0.7.7".into(),
+            asset_name: None,
+            download_url: None,
+            local_archive_path: Some(archive_path.to_string_lossy().into()),
+            proxy_dll: "winmm.dll".into(),
+            config: OptiConfig::default(),
+        };
+        let res2 = install_optiscaler_impl(temp.path(), &switch_request, None).unwrap();
         assert!(res2.success);
         assert_eq!(fs::read(bin_dir.join("dxgi.dll")).unwrap(), b"original-reshade-dll");
         assert_eq!(fs::read(bin_dir.join("winmm.dll")).unwrap(), b"optiscaler-v077");
+        assert!(!plugins.join("BabaNeural.asi").exists());
+        assert!(!plugins.join("BABANEURAL.LOG").exists());
+        assert!(plugins.join("BabaNeural.ini").is_file());
 
         // Simulate runtime log file left behind inside optiscaler\custom\FakeMichau\dlssg\
         let xefg_runtime_dir = bin_dir
@@ -5922,6 +6154,20 @@ mod tests {
         assert!(!bin_dir.join(INI_FILE).exists());
         assert!(!bin_dir.join(MANIFEST_FILE).exists());
         assert_eq!(fs::read(bin_dir.join("dxgi.dll")).unwrap(), b"original-reshade-dll");
+
+        // Simulate unmanaged files left by a previous installer.
+        fs::create_dir_all(&plugins).unwrap();
+        fs::write(plugins.join("BabaNeural.asi"), b"legacy").unwrap();
+        fs::write(plugins.join("BabaNeural.log"), b"log").unwrap();
+        for _ in 0..2 {
+            install_optiscaler_impl(temp.path(), &switch_request, None).unwrap();
+            assert!(!plugins.join("BabaNeural.asi").exists());
+            assert!(!plugins.join("BabaNeural.log").exists());
+            assert!(plugins.join("OptiPatcher.asi").is_file());
+        }
+        uninstall_optiscaler_impl(&exe_path.to_string_lossy()).unwrap();
+        assert_eq!(fs::read(plugins.join("BabaNeural.asi")).unwrap(), b"legacy");
+        assert_eq!(fs::read(plugins.join("BabaNeural.log")).unwrap(), b"log");
     }
 
     #[test]
@@ -6096,4 +6342,71 @@ mod tests {
         fs::write(ue_dlss.join("nvngx_dlss.dll"), b"dlss").unwrap();
         assert_eq!(detect_upscalers_deep(&ue_exe, &ue_exe), vec!["DLSS".to_string()]);
     }
+}
+
+fn shortcut_save_target(shortcut_path: &str) -> Result<(String, Option<u64>, Option<PathBuf>), String> {
+    let trimmed = shortcut_path.trim().trim_matches('"');
+    let path = Path::new(trimmed);
+    if path.is_dir() {
+        // Steam's common/<game> root can be several levels above Binaries/Win64.
+        let steam_root = path.ancestors().find(|dir| dir.parent().is_some_and(|p|
+            p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("common"))
+                && p.parent().is_some_and(|apps| apps.file_name().is_some_and(|n| n.eq_ignore_ascii_case("steamapps")))));
+        if let Some(root) = steam_root {
+            if let Some(game) = crate::steam_library::installed_game_for_path(root) {
+                return Ok((game.name, Some(game.appid), Some(root.to_path_buf())));
+            }
+        }
+        let root = steam_root.map(Path::to_path_buf).unwrap_or_else(|| game_root_from_directory(path.to_path_buf()));
+        let name = root.file_name().ok_or("Выберите папку игры")?.to_string_lossy().into_owned();
+        return Ok((name, None, Some(root)));
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let fallback_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Game")
+        .trim()
+        .to_string();
+
+    let (game_name, appid, game_dir): (String, Option<u64>, Option<PathBuf>) = if ext == "url" {
+        let content = fs::read_to_string(path)
+            .map_err(|e| format!("Не удалось прочитать ярлык .url: {e}"))?;
+        let appid = parse_steam_url_appid(&content);
+        let mut resolved_name = fallback_name;
+        let mut resolved_dir = None;
+        if let Some(id) = appid {
+            let steam = crate::luatools::resolve_steam_path(None);
+            if let Ok(scan) = crate::steam_library::scan_libraries(steam.as_deref(), None) {
+                if let Some(game) = scan.games.into_iter().find(|g| g.appid == id) {
+                    if !game.name.trim().is_empty() {
+                        resolved_name = game.name;
+                    }
+                    resolved_dir = Some(PathBuf::from(game.game_dir));
+                }
+            }
+        }
+        (resolved_name, appid, resolved_dir)
+    } else if ext == "lnk" {
+        let target_dir = resolve_lnk_target(path).ok().map(|target| {
+            if target.is_file() {
+                target.parent().map(Path::to_path_buf).unwrap_or(target)
+            } else {
+                target
+            }
+        });
+        (fallback_name, None, target_dir)
+    } else {
+        (
+            fallback_name,
+            None,
+            path.parent().map(Path::to_path_buf),
+        )
+    };
+
+    Ok((game_name, appid, game_dir))
 }

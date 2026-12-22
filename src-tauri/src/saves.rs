@@ -10,6 +10,9 @@ use std::{
 };
 use walkdir::{DirEntry, WalkDir};
 
+#[path = "quick_restore.rs"]
+pub(crate) mod quick_restore;
+
 const SAVE_MANIFEST_NAME: &str = "cgs-save-manifest.json";
 const MAX_RESTORE_FILES: usize = 250_000;
 const MAX_RESTORE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
@@ -119,6 +122,7 @@ fn ignored_save_directory_name(name: &OsStr) -> bool {
     matches!(
         name.as_str(),
         "cache"
+            | "crocodile gena backups"
             | "caches"
             | "cache_data"
             | "code cache"
@@ -833,6 +837,40 @@ fn directory_stats(path: &Path) -> (u64, u64, Option<u64>) {
         }
     }
     (files, bytes, modified)
+}
+
+#[tauri::command]
+pub fn open_save_directory(path: String) -> Result<(), String> {
+    let target = PathBuf::from(path.trim());
+    if !target.exists() {
+        return Err("Папка сохранения не найдена".into());
+    }
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("explorer.exe");
+        if target.is_dir() {
+            command.arg(&target);
+        } else {
+            command.arg(format!("/select,{}", target.display()));
+        }
+        command
+    };
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(&target);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(&target);
+        command
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Не удалось открыть папку: {error}"))
 }
 
 #[tauri::command]
@@ -1892,6 +1930,17 @@ mod tests {
     }
 
     #[test]
+    fn shared_library_names_are_not_game_saves() {
+        let keys = build_game_match_keys("Titanfall 2", Some(Path::new("Games")));
+        assert!(dir_name_matches_game("Titanfall2", &keys));
+        assert!(build_game_match_keys("Games", None).is_empty());
+        for folder in ["Epic Games", "My games", "keen games", "Saved Games"] {
+            assert!(!dir_name_matches_game(folder, &keys));
+        }
+        assert!(ignored_save_directory_name(OsStr::new("Crocodile Gena Backups")));
+    }
+
+    #[test]
     fn game_save_name_matching_and_rotation_work() {
         let keys = build_game_match_keys("Ghost of Tsushima DIRECTOR'S CUT", None);
         assert!(dir_name_matches_game("Ghost of Tsushima", &keys));
@@ -2006,6 +2055,12 @@ fn strip_edition_suffixes(name: &str) -> String {
     s
 }
 
+fn shared_save_container(token: &str) -> bool {
+    matches!(token, "games" | "mygames" | "savedgames" | "epicgames" | "keengames"
+        | "steamapps" | "steamlibrary" | "common" | "documents" | "steam" | "userdata"
+        | "win64" | "win32" | "binaries" | "bin" | "x64" | "x86" | "saves" | "savegames")
+}
+
 fn build_game_match_keys(game_name: &str, game_dir: Option<&Path>) -> Vec<String> {
     let mut keys = Vec::new();
     let mut push = |raw: &str| {
@@ -2040,12 +2095,13 @@ fn build_game_match_keys(game_name: &str, game_dir: Option<&Path>) -> Vec<String
         }
     }
 
+    keys.retain(|key| !shared_save_container(key));
     keys
 }
 
 fn dir_name_matches_game(dir_name: &str, keys: &[String]) -> bool {
     let norm = normalize_game_token(dir_name);
-    if norm.len() < 3 {
+    if norm.len() < 3 || shared_save_container(&norm) {
         return false;
     }
     for key in keys {
@@ -2082,7 +2138,7 @@ fn read_steam_appid_from_dir(game_dir: &Path) -> Option<u64> {
     None
 }
 
-fn find_game_save_dirs(game_name: &str, appid: Option<u64>, game_dir: Option<&Path>) -> Vec<PathBuf> {
+pub(crate) fn find_game_save_dirs(game_name: &str, appid: Option<u64>, game_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut push_dir = |path: PathBuf| {
         if !path.is_dir() {
@@ -2418,6 +2474,14 @@ fn prune_old_backups(dir: &Path, keep: usize) {
     }
 }
 
+fn game_backup_dir(game_name: &str) -> PathBuf {
+    env_path("USERPROFILE")
+        .map(|u| u.join("Documents"))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Crocodile Gena Backups")
+        .join(sanitize_backup_name(game_name))
+}
+
 pub(crate) fn backup_game_saves(
     game_name: &str,
     appid: Option<u64>,
@@ -2441,10 +2505,7 @@ pub(crate) fn backup_game_saves(
         .collect();
 
     let safe_name = sanitize_backup_name(game_name);
-    let base_docs = env_path("USERPROFILE")
-        .map(|u| u.join("Documents"))
-        .unwrap_or_else(std::env::temp_dir);
-    let backup_dir = base_docs.join("Crocodile Gena Backups").join(&safe_name);
+    let backup_dir = game_backup_dir(game_name);
     fs::create_dir_all(&backup_dir)
         .map_err(|e| format!("Не удалось создать папку бэкапов: {e}"))?;
 

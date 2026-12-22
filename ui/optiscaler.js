@@ -210,6 +210,7 @@
 
   function setDetailMode(open) {
     state.detail = open;
+    if (!open) showTools(false);
     $("view-optiscaler")?.classList.toggle("opti-detail", open);
     $("opti-library-panel")?.classList.toggle("hidden", open);
     $("opti-manual-panel")?.classList.toggle("hidden", open);
@@ -1553,7 +1554,7 @@
   }
 
   async function inspectGame(path, displayName = "") {
-    if (!invoke || !path || state.inspecting) return;
+    if (!invoke || !path || state.inspecting || rr.busy) return;
     state.inspecting = true;
     renderUpdateAllButton();
     reportBusy("opti-inspect", true);
@@ -1587,6 +1588,7 @@
       setLogs([]);
       setDetailMode(true);
       renderDetail();
+      if(rr.open) loadTools();
       if (!state.releasesLoaded[state.channel]) {
         loadReleases(state.channel, false);
       }
@@ -1627,6 +1629,7 @@
 
   function setOperatingUi(operating) {
     state.operating = operating;
+    $("rr-main").disabled = $("rr-tools").disabled = $("opti-back").disabled = operating;
     const cancelBtn = $("opti-cancel-btn");
     const installBtn = $("opti-install-btn");
     const uninstallBtn = $("opti-uninstall-btn");
@@ -2381,7 +2384,144 @@
     }
   }
 
+  const rr = {open:false, busy:false, seq:0, local:null, releases:{}, error:""};
+  const providers = [
+    ["openrr","OpenRR","OpenNeuralRendering","openrr-amd"],
+    ["otterrr","OtterRR","TheAutomatic","OtterRR"]
+  ];
+
+  function showTools(open) {
+    rr.open=open;
+    for(const [id,selected] of [["rr-main",!open],["rr-tools",open]]) {
+      $(id).classList.toggle("active",selected);
+      $(id).setAttribute("aria-pressed",String(selected));
+    }
+    $("rr-panel").classList.toggle("hidden",!open);
+    $("rr-main-panel").classList.toggle("hidden",open);
+    $("opti-action-dock").classList.toggle("hidden",open);
+    if(open) loadTools();
+    else rr.seq++;
+  }
+
+  async function loadTools() {
+    const seq=++rr.seq, exe=state.selectedExe;
+    rr.local=null;
+    rr.error=exe?"":t("Выберите EXE игры","Select the game EXE");
+    rr.releases={};
+    renderTools();
+    if(!exe || !invoke) return;
+    const valid=()=>seq===rr.seq && exe===state.selectedExe && rr.open;
+    const local=invoke("rr_status",{exe}).then(data=>{
+      if(valid()) rr.local=data;
+    }).catch(e=>{ if(valid()) rr.error=errorText(e); });
+    const versions=providers.map(async ([tool])=>{
+      let release;
+      try { release={tag:await invoke("rr_latest",{tool})}; }
+      catch(e) { release={error:errorText(e)}; }
+      if(valid()) { rr.releases[tool]=release; renderTools(); }
+    });
+    await local;
+    if(valid()) renderTools();
+    await Promise.all(versions);
+  }
+
+  function renderTools() {
+    $("rr-tools-label").textContent=t("Инструменты","Tools");
+    if(!rr.open) return;
+    $("rr-refresh").textContent=t("Проверить обновления","Check for updates");
+    $("rr-refresh").disabled=rr.busy || (!rr.error && (!rr.local || providers.some(([id])=>!rr.releases[id])));
+    $("rr-game").textContent=state.game?.gameName || "OPTISCALER";
+    $("rr-exe").textContent=state.selectedExe;
+    $("rr-cancel").textContent=t("Отменить","Cancel");
+    const local=rr.local;
+    const device=$("rr-device");
+    device.classList.toggle("rr-warning",!!(rr.error || (local && (!local.rdna || !local.ready))));
+    device.textContent=rr.error || (!local?t("Проверяем видеокарту…","Checking graphics adapters…"):
+      [local.gpu.join(" · ") || t("Видеокарта не определена","GPU not detected"),
+       local.rdna?"RDNA "+local.rdna:t("Требуется AMD RDNA 3 или 4","AMD RDNA 3 or 4 required"),
+       local.ready?"":t("Сначала установите OptiScaler","Install OptiScaler first")].filter(Boolean).join("  ·  "));
+    const cards=$("rr-cards");
+    cards.replaceChildren();
+    for(const [id,name,author,stem] of providers) {
+      const row=local?.tools.find(r=>r.id===id);
+      const conflict=local?.tools.find(r=>r.id!==id && r.active);
+      const release=rr.releases[id];
+      const card=document.createElement("section");
+      card.className="premium-panel opti-card rr-card";
+      const add=(parent,tag,cls,label)=>{
+        const el=document.createElement(tag);el.className=cls;el.textContent=label;parent.append(el);return el;
+      };
+      const head=add(card,"div","opti-card-head","");
+      const title=add(head,"div","","");
+      add(title,"span","coming-label",author);
+      add(title,"h3","",name);
+      const versions=add(card,"div","rr-versions","");
+      for(const [label,value] of [
+        [t("Установлено","Installed"),row?.active?row.version||t("Вручную","Manual"):"—"],
+        [t("Последняя версия","Latest release"),release?.tag || (release?.error?"—":"…")]
+      ]) {
+        const cell=add(versions,"div","","");
+        add(cell,"span","",label);
+        add(cell,"strong","",value);
+      }
+      add(card,"code","rr-path",t("Папка игрового EXE","Game EXE folder")+"\n├─ OptiScaler\\plugins\\"+stem+".asi\n├─ "+stem+"\\\n└─ "+stem+".ini");
+      const updated=row?.active && release?.tag && row.version===release.tag;
+      const note=row?.foreign?t("Обнаружена ручная установка. Файлы защищены от замены.","Manual installation detected. Files are protected."):
+        conflict?t("Сначала удалите ","Remove first: ")+providers.find(([key])=>key===conflict.id)[1]:
+        release?.error || (id==="openrr" && local?.rdna===3?t("RDNA 3 · экспериментальные шейдеры GFX11 загрузятся автоматически.","RDNA 3 · experimental GFX11 shaders download automatically."):
+          t("Загрузка ASI-плагинов включится автоматически.","ASI plugin loading will be enabled automatically."));
+      add(card,"p","rr-note",note);
+      const controls=add(card,"div","rr-actions","");
+      const install=add(controls,"button","opti-action-btn",updated?t("Установлена последняя версия","Up to date"):
+        row?.active?t("Обновить","Update"):t("Установить","Install"));
+      install.disabled=!!(rr.busy || !row || !local?.rdna || !local.ready || conflict || row.foreign || !release?.tag || updated);
+      install.onclick=()=>applyTool(id,false);
+      if(row?.version){
+        const remove=add(controls,"button","uninstall-button",t("Удалить","Remove"));
+        remove.disabled=rr.busy;
+        remove.onclick=()=>applyTool(id,true);
+      }
+      cards.append(card);
+    }
+  }
+
+  async function applyTool(tool,remove) {
+    if(state.operating || rr.busy || !state.selectedExe) return;
+    const exe=state.selectedExe;
+    rr.busy=true;
+    setOperatingUi(true);
+    reportBusy("rr-tool",true);
+    $("rr-message").textContent=remove?t("Удаление…","Removing…"):t("Проверяем последний релиз…","Checking latest release…");
+    $("rr-bar").removeAttribute("value");
+    $("rr-progress").classList.remove("hidden");
+    $("rr-cancel").disabled=remove;
+    renderTools();
+    try {
+      await invoke("rr_apply",{tool,remove,exe});
+      toast(remove?t("RR-плагин удалён","RR plugin removed"):t("RR-плагин установлен","RR plugin installed"),"success");
+      if(!remove) state.config.loadAsiPlugins=true;
+      const game=await invoke("optiscaler_inspect",{path:exe}).catch(()=>null);
+      if(game?.rawIni && state.selectedExe===exe) {
+        state.game.rawIni=game.rawIni;
+        $("opti-raw-ini").value=game.rawIni;
+      }
+    } catch(e) {toast(errorText(e),"error");}
+    finally {
+      $("rr-progress").classList.add("hidden");
+      rr.busy=false;
+      setOperatingUi(false);
+      reportBusy("rr-tool",false);
+      if(rr.open) loadTools();
+    }
+  }
+
   function bindEvents() {
+    $("rr-main").onclick = () => showTools(false);
+    $("rr-tools").onclick = () => showTools(true);
+    $("rr-refresh").onclick = () => loadTools();
+    $("rr-cancel").onclick = () => cancelInstall();
+    window.addEventListener("cgs:language-changed", renderTools);
+    renderTools();
     $("opti-library-scan")?.addEventListener("click", scanSteamLibrary);
     $("opti-library-search")?.addEventListener("input", renderLibrary);
     $("opti-library-folder")?.addEventListener("click", async () => {
@@ -2610,13 +2750,17 @@
       } catch (_) {}
     });
 
+    const ctxSmart = $("opti-ctx-smart");
+    const smartLabel = () => $("smart-label").textContent = t("Умное ПКМ · мини-меню у курсора для EXE, ярлыков и папок", "Smart menu · popup at cursor for EXEs, shortcuts and folders");
+    smartLabel();
+    window.addEventListener("cgs:language-changed", smartLabel);
     const ctxMaster = $("opti-ctx-master");
     const ctxGroupsWrap = $("opti-ctx-groups");
     const ctxChipsWrap = $("opti-ctx-chips");
     const ctxResetOrderBtn = $("opti-ctx-reset-order");
     const DEFAULT_CTX_ORDER = ["noFg", "withFg", "update", "uninstall", "hvAdd", "backupSaves", "openGameDir"];
     const getCtxSubInputs = () => Array.from(document.querySelectorAll("#opti-context-menu-card input[data-ctx-action]"));
-    const getCtxInputs = () => [ctxMaster, ...getCtxSubInputs()].filter(Boolean);
+    const getCtxInputs = () => [ctxMaster, ctxSmart, ...getCtxSubInputs()].filter(Boolean);
 
     function syncCtxSubVisibility() {
       if (ctxGroupsWrap) ctxGroupsWrap.classList.toggle("hidden", !ctxMaster?.checked);
@@ -2648,9 +2792,9 @@
 
     function applyCtxConfig(cfg) {
       const folderOn = Boolean(cfg?.optiscalerFolder);
-      const hvOn = Boolean(cfg?.hypervisorExe);
       const shortcutsOn = Boolean(cfg?.desktopShortcuts);
-      const anyEnabled = folderOn || hvOn || shortcutsOn;
+      const anyEnabled = folderOn || shortcutsOn;
+      ctxSmart.checked = Boolean(cfg?.smart);
       if (ctxMaster) ctxMaster.checked = anyEnabled;
       if (Array.isArray(cfg?.itemOrder) && cfg.itemOrder.length) {
         applyCtxOrder(cfg.itemOrder);
@@ -2661,7 +2805,7 @@
         withFg: !anyEnabled || (folderOn && Boolean(cfg?.folderWithFg)) || (shortcutsOn && Boolean(cfg?.shortcutWithFg)),
         update: !anyEnabled || (folderOn && Boolean(cfg?.folderUpdate)) || (shortcutsOn && Boolean(cfg?.shortcutUpdate)),
         uninstall: !anyEnabled || (folderOn && Boolean(cfg?.folderUninstall)) || (shortcutsOn && Boolean(cfg?.shortcutUninstall)),
-        hvAdd: !anyEnabled || hvOn || (shortcutsOn && Boolean(cfg?.shortcutHvAdd)),
+        hvAdd: !anyEnabled || ((shortcutsOn || (folderOn && cfg.smart)) && Boolean(cfg?.shortcutHvAdd)),
         backupSaves: !anyEnabled || (shortcutsOn && Boolean(cfg?.shortcutBackupSaves)),
         openGameDir: !anyEnabled || (shortcutsOn && Boolean(cfg?.shortcutOpenGameDir)),
       };
@@ -2716,8 +2860,8 @@
       }
 
       const desired = {
-        optiscalerFolder: masterOn && (noFg || withFg || update || uninstall),
-        hypervisorExe: masterOn && hvAdd,
+        smart: ctxSmart.checked,
+        optiscalerFolder: masterOn && (noFg || withFg || update || uninstall || (ctxSmart.checked && (hvAdd || backupSaves))),
         desktopShortcuts: masterOn && (noFg || withFg || update || uninstall || hvAdd || backupSaves || openGameDir),
         folderNoFg: noFg,
         folderWithFg: withFg,
@@ -2825,6 +2969,15 @@
         if (!state.operating || !payload) return;
         const { phase, message, downloaded, total, percent, speedBps } = payload;
         const text = message ? (window.cgsI18n?.t(message) || message) : "";
+        if (rr.busy) {
+          $("rr-message").textContent = text || t("Загрузка…","Downloading…");
+          if (phase==="download" && total>0) {
+            $("rr-bar").value=percent;
+            $("rr-message").textContent+=" · "+Math.round(percent)+"%";
+          } else $("rr-bar").removeAttribute("value");
+          $("rr-cancel").disabled=phase==="install";
+          return;
+        }
         if (state.batchUpdating) {
           const prefix = state.batchPrefix ? `${state.batchPrefix} · ` : "";
           if (phase === "download" && total > 0) {

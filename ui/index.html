@@ -30,7 +30,7 @@
       <div class="titlebar-brand" data-tauri-drag-region>
         <div class="mini-mark" data-tauri-drag-region><img src="./app-icon.png" alt="" data-tauri-drag-region /></div>
         <span data-tauri-drag-region>Crocodile Gena Studio</span>
-        <span class="titlebar-version" data-tauri-drag-region>6.0.1</span>
+        <span class="titlebar-version" data-tauri-drag-region>6.0.2</span>
       </div>
       <div class="window-actions">
         <button class="window-button" id="window-minimize" aria-label="Свернуть">
@@ -130,7 +130,7 @@
         <div class="home-hero premium-panel">
           <div class="home-glow"></div>
           <div class="hero-copy">
-            <span class="hero-kicker">CROCODILE GENA STUDIO 6.0.1</span>
+            <span class="hero-kicker">CROCODILE GENA STUDIO 6.0.2</span>
             <h2>Ваша игровая<br/><span>лаборатория.</span></h2>
             <p>Единое пространство для настройки игр, управления сетевыми компонентами и будущих инструментов.</p>
           </div>
@@ -244,9 +244,30 @@
           <div id="opti-workspace" class="hidden">
             <div class="dlc-detail-toolbar">
               <button type="button" class="opti-action-btn" id="opti-back">← <span>К списку игр</span></button>
+              <div class="hv-module-tabs rr-tabs">
+                <button type="button" class="active" aria-pressed="true" id="rr-main" aria-controls="rr-main-panel"><span aria-hidden="true">🎮</span>OptiScaler</button>
+                <button type="button" aria-pressed="false" id="rr-tools" aria-controls="rr-panel"><span aria-hidden="true">⚙️</span><b id="rr-tools-label">Инструменты</b></button>
+              </div>
             </div>
 
-            <div class="opti-detail-grid">
+            <div id="rr-panel" class="hidden">
+              <section class="premium-panel opti-card rr-head">
+                <div class="opti-card-head">
+                  <div><span class="coming-label" id="rr-game"></span>
+                    <h3>AMD Ray Reconstruction</h3>
+                    <p id="rr-exe"></p>
+                  </div>
+                  <button type="button" class="opti-action-btn" id="rr-refresh"></button>
+                </div>
+                <div id="rr-device" role="status"></div>
+              </section>
+              <div id="rr-cards" class="opti-detail-grid"></div>
+              <div class="rr-progress hidden" id="rr-progress">
+                <div><strong id="rr-message" role="status"></strong><progress id="rr-bar" max="100"></progress></div>
+                <button type="button" id="rr-cancel" class="opti-action-btn"></button>
+              </div>
+            </div>
+            <div class="opti-detail-grid" id="rr-main-panel">
               <div class="opti-col-stack">
               <section class="premium-panel opti-card">
                 <div class="opti-card-head">
@@ -729,7 +750,14 @@
           <section class="premium-panel save-browser">
             <div class="save-browser-header">
               <div><span class="coming-label">НАЙДЕННЫЕ ДАННЫЕ</span><h3>Папки сохранений</h3><p>Снимите отметку с папок, которые не нужно добавлять в архив.</p></div>
-              <div class="save-selection-actions"><button class="ghost-button" id="save-toggle-selection">Выделить все</button></div>
+              <div class="save-selection-actions">
+                <select id="save-sort" class="save-sort-select" aria-label="Сортировка сохранений">
+                  <option value="size-desc">Сначала большие</option>
+                  <option value="size-asc">Сначала маленькие</option>
+                  <option value="name-asc">По названию (А–Я)</option>
+                </select>
+                <button class="ghost-button" id="save-toggle-selection">Выделить все</button>
+              </div>
             </div>
             <div class="save-empty" id="save-empty">
               <span><svg viewBox="0 0 32 32"><path d="M5 9h9l3 3h10v14H5z"/><path d="M8 6h12v6"/></svg></span>
@@ -754,6 +782,14 @@
         <div class="hv-module-tabs" role="tablist" aria-label="CrocLua">
           <button type="button" class="active" role="tab" id="lua-tab-games" aria-selected="true" aria-controls="lua-library"><span aria-hidden="true">🎮</span>Игры</button>
           <button type="button" role="tab" id="lua-tab-settings" aria-selected="false" tabindex="-1" aria-controls="lua-settings"><span aria-hidden="true">⚙️</span>Настройки Steam</button>
+        </div>
+        <div class="loader-update-banner windows-only" id="loader-update-banner" hidden>
+          <span class="loader-update-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></span>
+          <div class="loader-update-copy" role="status" aria-live="polite">
+            <strong>Доступно обновление DLL</strong>
+            <p>Вышла новая версия загрузчика OpenSteamTool.</p>
+          </div>
+          <button type="button" class="primary-button loader-update-action" id="loader-update-action" aria-haspopup="dialog" aria-controls="lua-dll-dialog">Обновить DLL</button>
         </div>
         <div id="lua-library" role="tabpanel" aria-labelledby="lua-tab-games" class="saves-layout">
           <section class="premium-panel saves-hero lua-find-panel">
@@ -800,14 +836,6 @@
               <span id="lua-steam-hint" role="status">Проверка…</span>
                 <button type="button" class="ghost-button windows-only" id="lua-update-dll-button" aria-haspopup="dialog" aria-controls="lua-dll-dialog">Обновить DLL</button>
             </div>
-          <div class="loader-update-banner windows-only" id="loader-update-banner" hidden>
-            <span class="loader-update-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></span>
-            <div class="loader-update-copy" role="status" aria-live="polite">
-              <strong>Доступно обновление DLL</strong>
-              <p>Вышла новая версия загрузчика OpenSteamTool.</p>
-            </div>
-            <button type="button" class="primary-button loader-update-action" id="loader-update-action" aria-haspopup="dialog" aria-controls="lua-dll-dialog">Обновить DLL</button>
-          </div>
           </article>
           <section class="premium-panel local-cloud-panel windows-only" id="local-cloud-panel">
             <div class="local-cloud-heading">
@@ -1219,7 +1247,20 @@
 
       </section>
 
-          <section class="premium-panel settings-card"><span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>О программе</h2><div class="about-row"><span>Версия</span><b>6.0.1</b></div><div class="about-row"><span>Назначение</span><b>Игровые инструменты</b></div><div class="about-row"><span>Активные модули</span><b>Online Fix · Сохранения · DLC · CrocLua · Гипервизор · Кряки · Утилиты · Партнёры · OptiScaler</b></div></section>
+          <section class="premium-panel settings-card" id="tray-settings-card">
+            <span class="coming-label">ПРИЛОЖЕНИЕ</span>
+            <h2>Системный трей и фон</h2>
+            <p>Держит программу готовой в памяти — повторный запуск через ярлык открывает окно мгновенно и без дублей.</p>
+            <div class="module-visibility-list">
+              <label><span>Включить фоновый режим (трей)</span><span class="switch"><input id="tray-enabled" type="checkbox" checked /><i></i></span></label>
+              <label id="tray-hide-icon-row"><span>Скрыть значок в трее (тихо в фоне)</span><span class="switch"><input id="tray-hide-icon" type="checkbox" /><i></i></span></label>
+              <label id="tray-close-row"><span>Сворачивать в фон при закрытии (×)</span><span class="switch"><input id="tray-close-to-tray" type="checkbox" checked /><i></i></span></label>
+              <label id="tray-start-row"><span>Запускать свёрнутым в фон</span><span class="switch"><input id="tray-start-minimized" type="checkbox" /><i></i></span></label>
+            </div>
+            <div class="sidebar-settings-actions"><button type="button" class="ghost-button" id="tray-exit-app">Выйти полностью</button></div>
+          </section>
+
+          <section class="premium-panel settings-card"><span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>О программе</h2><div class="about-row"><span>Версия</span><b>6.0.2</b></div><div class="about-row"><span>Назначение</span><b>Игровые инструменты</b></div><div class="about-row"><span>Активные модули</span><b>Online Fix · Сохранения · DLC · CrocLua · Гипервизор · Кряки · Утилиты · Партнёры · OptiScaler</b></div></section>
           </div>
           <div class="settings-column">
           <section class="premium-panel settings-card module-visibility-card">
@@ -1244,7 +1285,7 @@
           <section class="premium-panel settings-card update-card">
             <span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>Обновления</h2>
             <p>Скачивание и установка новой версии внутри программы. После обновления приложение перезапустится; настройки, путь и ярлыки сохранятся.</p>
-            <div class="about-row"><span>Текущая версия</span><b id="update-current-version">6.0.1</b></div>
+            <div class="about-row"><span>Текущая версия</span><b id="update-current-version">6.0.2</b></div>
             <div class="update-actions">
               <button class="ghost-button" id="check-update-button">Проверить обновления</button>
               <span id="update-status">Проверка ещё не выполнялась</span>
@@ -1257,11 +1298,14 @@
           <section class="premium-panel settings-card windows-only" id="opti-context-menu-card">
             <span class="coming-label">ПРОВОДНИК WINDOWS</span>
             <h2>Контекстное меню (ПКМ)</h2>
-            <p>Один переключатель для папок игр, .exe и ярлыков — ниже выберите нужные пункты (без прав администратора).</p>
+            <p>Меню доступно на ярлыках, на папках и по пустому месту внутри папки. Добавить игру в Гипервизор можно также через ПКМ по EXE.</p>
             <div class="module-visibility-list">
               <label><span>Включить контекстное меню (ПКМ)</span><span class="switch"><input id="opti-ctx-master" type="checkbox" /><i></i></span></label>
             </div>
             <div class="ctx-groups hidden" id="opti-ctx-groups">
+              <div class="module-visibility-list">
+                <label><span id="smart-label">Умное ПКМ · мини-меню у курсора для EXE, ярлыков и папок</span><span class="switch"><input id="opti-ctx-smart" type="checkbox" /><i></i></span></label>
+              </div>
               <div class="ctx-group">
                 <div class="ctx-group-head">
                   <span class="ctx-group-title">Пункты меню · перетащите для изменения порядка</span>

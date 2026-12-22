@@ -21,7 +21,16 @@ body {
 .brand-block > div:last-child { min-width: 0; }
 .brand-name, .brand-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .navigation { min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; padding-right: 2px; }
-.page-topbar { background: var(--skin-topbar); backdrop-filter: none; }
+.page-topbar { background: transparent; backdrop-filter: none; }
+/* Keep the canvas continuous until content scrolls behind the sticky title. */
+.main-area.has-scroll-offset .page-topbar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--skin-topbar) 74%, transparent);
+}
 .premium-panel { background: var(--skin-panel); }
 :root .titlebar { background: var(--skin-topbar); border-color: var(--line); }
 :root .intro-strip { background: var(--skin-panel); border-color: var(--line); }

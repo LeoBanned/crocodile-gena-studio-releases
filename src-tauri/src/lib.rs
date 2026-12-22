@@ -37,6 +37,7 @@ mod steam_library;
 mod game_artwork;
 #[cfg(target_os = "windows")]
 mod steam_hv;
+mod tray;
 mod updates;
 mod update_core;
 #[cfg(target_os = "windows")]
@@ -198,6 +199,9 @@ fn toggle_maximize_window(window: WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 fn close_window(window: WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" && tray::should_hide_on_close(window.app_handle()) {
+        return window.hide().map_err(|error| error.to_string());
+    }
     window.close().map_err(|error| error.to_string())
 }
 
@@ -234,12 +238,13 @@ fn relaunch_as_admin() -> Result<(), String> {
         .chain(std::iter::once(0))
         .collect();
     let verb: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+    let params: Vec<u16> = "--relaunch".encode_utf16().chain(std::iter::once(0)).collect();
     let result = unsafe {
         ShellExecuteW(
             None,
             PCWSTR(verb.as_ptr()),
             PCWSTR(executable.as_ptr()),
-            PCWSTR::null(),
+            PCWSTR(params.as_ptr()),
             PCWSTR::null(),
             SW_SHOWNORMAL,
         )
@@ -268,12 +273,39 @@ pub fn run() {
         return;
     }
     let quick_action = optiscaler::parse_cli_quick_action();
+    let smart = quick_action.as_ref().is_some_and(|a| a.mode == "smart");
     let is_quick_mode = quick_action.is_some();
+    let single_instance_guard = if is_quick_mode {
+        None
+    } else {
+        let wait_for_relaunch = std::env::args().any(|a| a == "--relaunch");
+        match tray::acquire_single_instance(wait_for_relaunch) {
+            Some(guard) => Some(guard),
+            None => return,
+        }
+    };
+    let mut single_instance_guard = single_instance_guard;
+    let mut context = tauri::generate_context!();
+    if smart {
+        context.config_mut().app.windows.clear();
+    }
     tauri::Builder::default()
         .manage(optiscaler::OptiQuickState(std::sync::Mutex::new(quick_action)))
+        .manage(tray::TrayState::new(tray::TraySettings::default()))
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                archive_install::clear_sessions();
+            if window.label() == "main" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        if tray::should_hide_on_close(window.app_handle()) {
+                            api.prevent_close();
+                            let _ = window.hide();
+                        }
+                    }
+                    tauri::WindowEvent::Destroyed => {
+                        archive_install::clear_sessions();
+                    }
+                    _ => {}
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -288,6 +320,7 @@ pub fn run() {
             process_is_elevated,
             relaunch_as_admin,
             saves::scan_save_locations,
+            saves::open_save_directory,
             saves::pick_save_archive,
             saves::create_save_archive,
             saves::pick_save_restore_archive,
@@ -381,6 +414,15 @@ pub fn run() {
             optiscaler::optiscaler_set_context_menu_config,
             optiscaler::optiscaler_context_menu_status,
             optiscaler::optiscaler_set_context_menu,
+            optiscaler::ray_reconstruction::rr_status,
+            optiscaler::ray_reconstruction::rr_latest,
+            optiscaler::ray_reconstruction::rr_apply,
+            optiscaler::smart_menu::smart_info,
+            optiscaler::smart_menu::smart_height,
+            optiscaler::smart_menu::smart_action,
+            optiscaler::smart_menu::smart_operation,
+            optiscaler::smart_menu::smart_restore,
+            optiscaler::smart_menu::smart_rr_apply,
             optiscaler::optiscaler_get_quick_action,
             optiscaler::optiscaler_run_quick_action,
             optiscaler::optiscaler_pick_archive,
@@ -401,8 +443,15 @@ pub fn run() {
             updates::install_update,
             updates::cancel_update,
             updates::update_launch_ready,
+            tray::tray_get_settings,
+            tray::tray_set_settings,
+            tray::exit_app,
         ])
         .setup(move |app| {
+            if smart {
+                optiscaler::smart_menu::show(app.handle())?;
+                return Ok(());
+            }
             if is_quick_mode {
                 if let Some(main_win) = app.get_webview_window("main") {
                     let _ = main_win.destroy();
@@ -421,9 +470,19 @@ pub fn run() {
                 .build();
                 return Ok(());
             }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
+            if let Some(guard) = single_instance_guard.take() {
+                tray::spawn_wakeup_listener(guard, app.handle().clone());
+            }
+            let tray_cfg = tray::load_settings(app.handle());
+            app.state::<tray::TrayState>().set(tray_cfg.clone());
+            if let Err(error) = tray::sync_tray_icon(app.handle(), &tray_cfg) {
+                eprintln!("System Tray: {error}");
+            }
+            if !(tray_cfg.enabled && tray_cfg.start_minimized) {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
             }
             #[cfg(target_os = "windows")]
             tauri::async_runtime::spawn_blocking(|| {
@@ -436,7 +495,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running CrocodileGena Studio");
 }
 

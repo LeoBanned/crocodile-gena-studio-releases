@@ -143,7 +143,7 @@
   }
 
   function bindEvents() {
-    $(".hv-module-tabs")?.addEventListener("click", (event) => {
+    $("#view-hypervisor .hv-module-tabs")?.addEventListener("click", (event) => {
       const button = event.target.closest("[data-hv-tab]");
       if (button) setTab(button.dataset.hvTab);
     });

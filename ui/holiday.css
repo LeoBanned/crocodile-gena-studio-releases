@@ -266,7 +266,6 @@
   container: winter-header / inline-size;
   height: var(--season-height);
   gap: 16px;
-  background: radial-gradient(ellipse 60% 180% at 73% -74%, #50c8ff23, transparent 96%), var(--skin-topbar);
 }
 :root[data-ui-holiday="on"] .page-topbar h1 { font-size: 26px; letter-spacing: -.025em; }
 @container winter-header (min-width: 700px) {
@@ -541,8 +540,24 @@
   min-height: clamp(216px, calc(19.5vw / var(--ui-scale)), 400px);
   text-align: left;
   color: var(--text);
-  background: linear-gradient(90deg, #021428eb, #041932a6 41%, transparent 70%),
+  --empty-landscape: linear-gradient(90deg, #021428eb, #041932a6 41%, transparent 70%),
     var(--lodge) right 54% / cover no-repeat, #04152c;
+  background: var(--empty-landscape);
+}
+/* Blend only the scenery into the library toolbar, keeping the copy opaque. */
+:root[data-ui-holiday="on"][data-ui-contrast="normal"] #lua-empty {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+:root[data-ui-holiday="on"][data-ui-contrast="normal"] #lua-empty::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--empty-landscape);
+  mask-image: linear-gradient(to bottom, transparent, #0003 7%, #000b 19%, #000 32%);
 }
 :root[data-ui-holiday="on"][data-ui-contrast="normal"] :is(.dlc-library-empty, .partners-empty) {
   border: 1px solid var(--ice-line);
@@ -667,7 +682,7 @@
   border-color: var(--ice-focus) !important;
   box-shadow: var(--ice-shadow), inset 0 0 28px #79cdff1f;
 }
-:root[data-ui-holiday="on"][data-ui-contrast="normal"] #view-hypervisor :is(.hv-game-card, .hv-stats, .ac-stats, .hv-module-tabs) {
+:root[data-ui-holiday="on"][data-ui-contrast="normal"] #view-hypervisor :is(.hv-game-card, .hv-stats, .ac-stats) {
   background: var(--ice-panel) !important;
   border-color: var(--ice-line) !important;
 }

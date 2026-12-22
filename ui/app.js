@@ -209,7 +209,7 @@
       localStorage.removeItem("cgs-admin-reopen-view");
       throw error;
     }
-    setTimeout(() => invoke("close_window").catch(() => window.close()), 80);
+    setTimeout(() => invoke("exit_app").catch(() => invoke("close_window").catch(() => window.close())), 80);
     return new Promise(() => {});
   };
 
@@ -311,8 +311,31 @@
       : "Выделить все";
   }
 
-  function renderSaveLocations() {
-    const locations = state.saveLocations || [];
+  function getSaveSortMode() {
+    const select = $("#save-sort");
+    return select?.value || localStorage.getItem("cgs-save-sort") || "size-desc";
+  }
+
+  function sortSaveLocationsList(locations) {
+    const mode = getSaveSortMode();
+    const copy = [...locations];
+    const cmpName = (a, b) => String(a.label || "").localeCompare(String(b.label || ""), undefined, { sensitivity: "base" });
+    if (mode === "size-asc") {
+      copy.sort((a, b) => (Number(a.totalBytes) || 0) - (Number(b.totalBytes) || 0) || cmpName(a, b));
+    } else if (mode === "name-asc") {
+      copy.sort((a, b) => cmpName(a, b) || (Number(b.totalBytes) || 0) - (Number(a.totalBytes) || 0));
+    } else {
+      copy.sort((a, b) => (Number(b.totalBytes) || 0) - (Number(a.totalBytes) || 0) || cmpName(a, b));
+    }
+    return copy;
+  }
+
+  function renderSaveLocations(preserveSelection = false) {
+    const rawLocations = state.saveLocations || [];
+    const checkedPaths = preserveSelection
+      ? new Set($$("#save-list input[type='checkbox']:checked").map((item) => item.dataset.path))
+      : null;
+    const locations = sortSaveLocationsList(rawLocations);
     const fileCount = locations.reduce((sum, item) => sum + (Number(item.fileCount) || 0), 0);
     const totalBytes = locations.reduce((sum, item) => sum + (Number(item.totalBytes) || 0), 0);
     $("#save-location-count").textContent = locations.length.toLocaleString(window.cgsI18n?.locale?.() || "ru-RU");
@@ -338,13 +361,20 @@
       row.className = "save-location";
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
-      checkbox.checked = true;
+      checkbox.checked = checkedPaths ? checkedPaths.has(location.path) : true;
       checkbox.dataset.path = location.path;
       checkbox.addEventListener("change", updateSaveSelection);
 
       const icon = document.createElement("span");
       icon.className = "save-location-icon";
-      icon.textContent = "SV";
+      const cat = String(location.category || "").toLowerCase();
+      if (cat.includes("steam") || cat.includes("cloud")) {
+        icon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18h9.25a4.25 4.25 0 0 0 .88-8.41A5.75 5.75 0 0 0 6.38 8.3 4.5 4.5 0 0 0 7.5 18z"/></svg>`;
+      } else if (cat.includes("эмулятор") || cat.includes("репак") || cat.includes("emulator")) {
+        icon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 4.5 7.5v9L12 20.5l7.5-4v-9L12 3.5z"/><path d="M4.5 7.5 12 11.5l7.5-4M12 11.5v9"/></svg>`;
+      } else {
+        icon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h11.2L19.5 7.8V19a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8 4.5v4.5h7V4.5M8 20.5v-6h8v6"/></svg>`;
+      }
 
       const copy = document.createElement("span");
       copy.className = "save-location-copy";
@@ -363,7 +393,24 @@
       category.textContent = location.category;
       category.title = location.category;
       meta.append(numbers, category);
-      row.append(checkbox, icon, copy, meta);
+
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "save-open-folder";
+      openBtn.title = "Открыть папку в Проводнике";
+      openBtn.setAttribute("aria-label", "Открыть папку в Проводнике");
+      openBtn.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1 1 0 0 1 1-1h4.1l1.8 2h7.1a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/></svg>`;
+      openBtn.addEventListener("click", async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          await call("open_save_directory", { path: location.path });
+        } catch (error) {
+          toast(errorText(error), "error");
+        }
+      });
+
+      row.append(checkbox, icon, copy, meta, openBtn);
       list.appendChild(row);
     });
     updateSaveSelection();
@@ -2426,6 +2473,17 @@
     $("#epicfix-button").addEventListener("click", installEpicfix);
     $("#restore-eos-button").addEventListener("click", restoreEos);
     $("#scan-saves-button").addEventListener("click", scanSaveLocations);
+    const saveSortEl = $("#save-sort");
+    if (saveSortEl) {
+      const savedSort = localStorage.getItem("cgs-save-sort");
+      if (savedSort && [...saveSortEl.options].some((o) => o.value === savedSort)) {
+        saveSortEl.value = savedSort;
+      }
+      saveSortEl.addEventListener("change", () => {
+        localStorage.setItem("cgs-save-sort", saveSortEl.value);
+        if (state.saveLocations?.length) renderSaveLocations(true);
+      });
+    }
     $("#save-toggle-selection").addEventListener("click", () => {
       const checkboxes = $$("#save-list input[type='checkbox']");
       const shouldSelect = checkboxes.some((item) => !item.checked);
@@ -2634,7 +2692,90 @@
         if (zone) zone.classList.add("dragover");
       }).catch(() => {});
       tauri.event.listen("tauri://drag-leave", clearDropHighlights).catch(() => {});
+      tauri.event.listen("cgs-tray-action", (event) => {
+        const action = String(event.payload || "");
+        if (action.startsWith("nav:")) {
+          const view = action.slice(4);
+          if (viewMeta[view]) switchView(view);
+        } else if (action === "check-updates") {
+          switchView("settings");
+          checkForUpdates(true);
+        } else if (action === "steam-restarted") {
+          toast("Steam перезапущен", "success");
+        }
+      }).catch(() => {});
     }
+
+    initTraySettings();
+  }
+
+  function initTraySettings() {
+    const enabledEl = $("#tray-enabled");
+    const hideIconEl = $("#tray-hide-icon");
+    const closeEl = $("#tray-close-to-tray");
+    const startEl = $("#tray-start-minimized");
+    const hideIconRow = $("#tray-hide-icon-row");
+    const closeRow = $("#tray-close-row");
+    const startRow = $("#tray-start-row");
+    const exitBtn = $("#tray-exit-app");
+    if (!enabledEl || !hideIconEl || !closeEl || !startEl) return;
+
+    const syncDisabled = () => {
+      const on = enabledEl.checked;
+      hideIconEl.disabled = !on;
+      closeEl.disabled = !on;
+      startEl.disabled = !on;
+      if (hideIconRow) hideIconRow.style.opacity = on ? "" : "0.48";
+      if (closeRow) closeRow.style.opacity = on ? "" : "0.48";
+      if (startRow) startRow.style.opacity = on ? "" : "0.48";
+    };
+
+    const applyFromBackend = async () => {
+      if (!invoke) { syncDisabled(); return; }
+      try {
+        const cfg = await call("tray_get_settings");
+        if (cfg && typeof cfg === "object") {
+          enabledEl.checked = !!cfg.enabled;
+          hideIconEl.checked = !!cfg.hideTrayIcon;
+          closeEl.checked = !!cfg.closeToTray;
+          startEl.checked = !!cfg.startMinimized;
+        }
+      } catch (_) {}
+      syncDisabled();
+    };
+
+    const save = async (changed) => {
+      syncDisabled();
+      if (!invoke) return;
+      const next = {
+        enabled: enabledEl.checked,
+        hideTrayIcon: hideIconEl.checked,
+        closeToTray: closeEl.checked,
+        startMinimized: startEl.checked,
+      };
+      try {
+        await call("tray_set_settings", { settings: next });
+        if (changed === "enabled") {
+          toast(next.enabled ? "Фоновый режим включён" : "Фоновый режим отключён", "success");
+        } else if (changed === "hideIcon") {
+          toast(next.hideTrayIcon ? "Значок в трее скрыт — открывайте студию мгновенно через ярлык" : "Значок в системном трее показан", "success");
+        } else if (changed === "close") {
+          toast(next.closeToTray ? "Кнопка × теперь сворачивает студию в фон" : "Кнопка × теперь полностью закрывает студию", "success");
+        } else if (changed === "start") {
+          toast(next.startMinimized ? "Студия будет запускаться свёрнутой в фон" : "Запуск в обычном окне", "success");
+        }
+      } catch (error) {
+        toast(errorText(error), "error");
+        applyFromBackend();
+      }
+    };
+
+    enabledEl.addEventListener("change", () => save("enabled"));
+    hideIconEl.addEventListener("change", () => save("hideIcon"));
+    closeEl.addEventListener("change", () => save("close"));
+    startEl.addEventListener("change", () => save("start"));
+    if (exitBtn) exitBtn.addEventListener("click", () => call("exit_app").catch(() => {}));
+    applyFromBackend();
   }
 
   function activeDropZone() {
@@ -2708,7 +2849,7 @@
       if ($("#view-lua")?.classList.contains("active")) refreshMillenniumStatus();
       call("luatools_restore_manifests", { steamPath: state.lua.steamPath || null }).catch(() => {});
     }, 3_000);
-    log("Crocodile Gena Studio 6.0.1 инициализирован", "system");
+    log("Crocodile Gena Studio 6.0.2 инициализирован", "system");
     log(invoke ? "Все компоненты готовы к работе" : "Запустите установленное приложение", invoke ? "success" : "error");
     if (invoke) {
       await tauri.event?.listen("cgs-update-progress", (event) => { if(state.updates.installing) updateProgress(event.payload); });
@@ -2726,5 +2867,11 @@
     }
   }
 
-  document.addEventListener("DOMContentLoaded", boot);
+  document.addEventListener("DOMContentLoaded", () => {
+    const area = $(".main-area");
+    const updateHeader = () => area.classList.toggle("has-scroll-offset", area.scrollTop > 0);
+    area.addEventListener("scroll", updateHeader, { passive: true });
+    updateHeader();
+    boot();
+  });
 })();
