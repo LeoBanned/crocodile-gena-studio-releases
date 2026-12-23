@@ -2,6 +2,11 @@ use crate::models::OperationResult;
 use serde_json::{json, Value};
 
 #[tauri::command]
+pub fn millennium_install_opti() -> Result<(), String> {
+    Err("Плагин доступен только в Windows.".into())
+}
+
+#[tauri::command]
 pub fn millennium_plugin_status(_steam_path: Option<String>) -> Value {
     json!({
         "status": "unsupported",

@@ -5,6 +5,33 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const OPTI_FILES: &[(&str, &[u8])] = &[
+    ("backend/main.lua", include_bytes!("assets/crocodile-optiscaler/backend/main.lua")),
+    (".millennium/Dist/index.js", include_bytes!("assets/crocodile-optiscaler/.millennium/Dist/index.js")),
+    ("plugin.json", include_bytes!("assets/crocodile-optiscaler/plugin.json")),
+];
+
+#[tauri::command]
+pub fn millennium_install_opti() -> Result<(), String> {
+    let steam = resolve_steam_path(None).ok_or("Не найдена папка Steam.")?;
+    if !millennium_is_installed(&steam) {
+        return Err("Для плагина требуется Millennium. Установите его в настройках Steam в CrocLua.".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = millennium_dir(&steam).join("plugins/crocodile-optiscaler");
+    if dir.join("plugin.json").exists() && installed_plugin_name(&dir).as_deref() != Some("crocodile-optiscaler") {
+        return Err("Папка занята другим плагином.".into());
+    }
+    let exe = exe.to_str().ok_or("Недопустимый путь к программе")?;
+    if exe.contains(['%', '!']) { return Err("Перенесите программу в папку без % и !".into()); }
+    for (name, data) in OPTI_FILES.iter().copied().chain([("studio.txt", exe.as_bytes())]) {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 const PLUGIN_FOLDER_NAME: &str = "crocodile-manifest";
 const BUNDLED_PLUGIN_VERSION: &str = "0.5.8";
 

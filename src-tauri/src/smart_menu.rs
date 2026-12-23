@@ -13,6 +13,7 @@ impl Drop for OperationGuard {
 
 fn operation(id: &str, dir: String) -> Result<OptiQuickAction, String> {
     let (mode, preset) = match id {
+        "sceneFeed" => ("preset", Some("scene_feed")),
         "noFg" => ("preset", Some("no_fg")),
         "withFg" => ("preset", Some("with_fg")),
         "update" => ("update", None),
@@ -273,6 +274,26 @@ pub(super) fn ensure_active(dir: &Path, m: &OptiManifest) -> Result<(), String> 
     Ok(())
 }
 
+pub(super) fn steam_status(id: &str) -> Option<&'static str> {
+    let dir = steam_opti_dir(id, false).ok()?;
+    let game = inspect_menu_target(&dir).ok()?;
+    if !game.installed { return Some("absent"); }
+    if game.managed && proxy_state(game.selected_exe.as_deref()?)?.2 {
+        return Some("disabled");
+    }
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        let base = PathBuf::from(base).join("studio.crocodilegena.desktop");
+        if let Some((versions, _)) = load_cached_releases(&base, "nightly") {
+            if let (Some(latest), Some(installed)) = (versions.first(), game.installed_version) {
+                if installed.starts_with("nightly-") && latest.tag > installed {
+                    return Some("update");
+                }
+            }
+        }
+    }
+    Some("active")
+}
+
 fn proxy_state(exe: &str) -> Option<(PathBuf, PathBuf, bool)> {
     let dir = Path::new(exe).parent()?;
     let (active, off) = managed_paths(dir, &read_manifest(dir)?)?;
@@ -399,6 +420,51 @@ pub(crate) async fn smart_restore(
 }
 
 #[tauri::command]
+pub(crate) async fn optiscaler_fg_change(
+    state: tauri::State<'_, OptiQuickState>,
+    exe: String, resolved: Option<String>, field: String, value: String
+) -> Result<String,String> {
+    let target_path = if resolved.is_some() { Some(target(&state)?) } else { None };
+    RUNNING.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire)
+        .map_err(|_| "Операция уже выполняется")?;
+    let _guard = OperationGuard;
+    tauri::async_runtime::spawn_blocking(move || {
+        if let (Some(raw),Some(path))=(target_path,resolved) {
+            if resolve_shortcut_if_needed(&raw)? != path || inspect_menu_target(&path)?.selected_exe.as_ref()!=Some(&exe) {
+                return Err("Путь к игре изменился. Откройте меню заново.".into());
+            }
+        }
+        let exe=Path::new(&exe);
+        if !exe.is_file() || !exe.extension().is_some_and(|x|x.eq_ignore_ascii_case("exe")) {
+            return Err("EXE не найден".into());
+        }
+        let file=exe.parent().ok_or("Папка игры не найдена")?.join(INI_FILE);
+        let source=fs::read_to_string(&file).map_err(|e|e.to_string())?;
+        if unity::directory(file.parent().unwrap()) && !unity::PROFILE.contains(&(field.as_str(),value.as_str())) {
+            return Err("Unity: Upscaler → DLSS-G → MFGUnlocker".into());
+        }
+        scene::protect(file.parent().unwrap())?;
+        let next=fg_change(&source,&field,&value)?;
+        let mut staged=tempfile::NamedTempFile::new_in(file.parent().unwrap()).map_err(|e|e.to_string())?;
+        staged.write_all(next.as_bytes()).map_err(|e|e.to_string())?;
+        staged.persist(file).map_err(|e|e.to_string())?;
+        Ok(next)
+    }).await.map_err(|e|e.to_string())?
+}
+
+fn fg_change(source:&str,field:&str,value:&str)->Result<String,String>{
+    let (key,choices):(&str,&[&str])=match field {
+        "fgInput"=>("FGInput",&["upscaler","dlssg","nvngxfg"]),
+        "fgOutput"=>("FGOutput",&["dlssg","flipmeter"]),
+        "fgNvgx"=>("FGNvngxReplacement",&["MFGUnlocker"]),
+        _=>return Err("Неизвестный параметр FG".into())
+    };
+    if !choices.contains(&value){return Err("Недопустимое значение FG".into())}
+    let fields=vec![(key,value.to_owned())];
+    Ok(patch_ini_fields(source,BTreeMap::from([("FrameGen",fields)])))
+}
+
+#[tauri::command]
 pub(crate) async fn smart_info(
     app: AppHandle,
     state: tauri::State<'_, OptiQuickState>,
@@ -408,22 +474,35 @@ pub(crate) async fn smart_info(
         let path=Path::new(&raw);
         let resolved=resolve_shortcut_if_needed(&raw)?;
         let game=inspect_menu_target(&resolved)?;
+        let scene_installed=game.installed && Profile::game(&game)==Profile::SceneFeed;
         let (tags,fg)=match game.selected_exe.as_deref(){
             Some(exe) if !game.installed => scan_game_graphics(Path::new(&game.game_dir),Path::new(exe),true),
-            _=>(game.detected_upscalers,FgEvidence::default()),
+            _=>(game.detected_upscalers.clone(),FgEvidence::default()),
         };
         let latest=app.path().app_local_data_dir().ok().and_then(|d|load_cached_releases(&d,"nightly"))
             .filter(|(_,fresh)|*fresh).and_then(|(v,_)|v.into_iter().next()).map(|r|r.tag);
         let disabled=game.selected_exe.as_deref().filter(|_|game.managed)
             .and_then(proxy_state).map(|(_,_,off)|off);
-        let ids=actions(&context_menu_config_impl(),path.is_dir(),game.installed,!tags.is_empty() && game.selected_exe.is_some(),game.selected_exe.is_some());
+        let steam_source = raw.starts_with("steam-app:");
+        let mut ids=actions(&context_menu_config_impl(),path.is_dir(),game.installed,(game.engine=="Unity" || !tags.is_empty()) && game.selected_exe.is_some(),game.selected_exe.is_some());
+        if steam_source {
+            ids = if game.installed { vec!["update".into(), "uninstall".into()] }
+                else if game.selected_exe.is_some() && (game.engine=="Unity" || !tags.is_empty()) {
+                    vec!["withFg".into(),"noFg".into()]
+                } else { vec![] };
+        }
+        let scene_available=scene::eligible(&game,&tags,&fg);
+        if scene_available {ids.insert(0,"sceneFeed".into());}
+        let profile=Profile::select(game.engine=="Unity",scene_installed || scene_available);
         let backups = if game.selected_exe.is_some() && ids.iter().any(|id| id=="backupSaves") {
             restore_game(&raw).map(|g|g.list()).unwrap_or_default()
         } else { vec![] };
-        Ok(json!({"backups":backups,"fg":fg.assessment(),"spatialFsr":fg.spatial_fsr,"disabled":disabled,"name":if path.is_dir(){game.game_name}else{path.file_stem().unwrap_or_default().to_string_lossy().into_owned()},
+        Ok(json!({"profile":profile,"backups":backups,"fg":fg.assessment(),"spatialFsr":fg.spatial_fsr,"disabled":disabled,"name":if steam_source || path.is_dir(){game.game_name}else{path.file_stem().unwrap_or_default().to_string_lossy().into_owned()},
+            "fgConfig":{"fgInput":game.config.fg_input,"fgOutput":game.config.fg_output,"fgNvgx":game.config.fg_nvgx},
+            "xefg":game.xefg_installed,"unityBridge":game.unity_bridge_installed,"mfg":game.mfg_unlocker_installed,
             "engine":game.engine,"managed":game.managed,"proxy":game.installed_proxy,
             "exe":game.selected_exe,"installed":game.installed && game.selected_exe.is_some(),"version":game.installed_version,
-            "latest":latest,"tags":tags,"vulkan":game.is_vulkan,"actions":ids,"resolved":resolved}))
+            "latest":latest.filter(|_|!scene_installed),"sceneInstalled":scene_installed,"tags":tags,"vulkan":game.is_vulkan,"actions":ids,"resolved":resolved}))
     }).await.map_err(|e|e.to_string())?
 }
 
@@ -475,6 +554,17 @@ pub(crate) async fn smart_action(
 mod tests {
     use super::*;
     #[test]
+    fn fg_edit_only_patches_selected_key() {
+        let raw="[Upscalers]\r\nDx12Upscaler=fsr31\r\n[FrameGen]\r\nFGInput=auto\r\nFGOutput=dlssg\r\nFGNvngxReplacement=None\r\n";
+        assert!(fg_change(raw,"fgInput","plugin").is_err());
+        let result=fg_change(raw,"fgInput","upscaler").unwrap();
+        assert_eq!(result,raw.replace("FGInput=auto","FGInput=upscaler"));
+        assert!(fg_change(raw,"fgOutput","plugin").is_err());
+        assert!(fg_change(raw,"fgNvgx","MFGUnlocker\n[X]").is_err());
+        assert!(fg_change(raw,"fgNvgx","MFGUnlocker").unwrap().contains("FGNvngxReplacement=MFGUnlocker"));
+    }
+
+    #[test]
     fn manual_proxy_rename_tracks_active_and_disabled_files() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -486,7 +576,7 @@ mod tests {
         for (old, new) in [("dxgi.dll", "winmm.dll"), ("winmm.dll", "dxgi.dll")] {
             let m = OptiManifest { version: "test".into(), channel: "nightly".into(),
                 proxy_dll: old.into(), installed_files: vec![old.into()],
-                backed_up_files: vec![old.into()], installed_at: 0 };
+                backed_up_files: vec![old.into()], bridge_version:None, installed_at: 0 };
             write_manifest(dir, &m).unwrap();
             fs::write(dir.join(new), b"MZsomething else").unwrap();
             assert!(proxy_state(exe).is_none());
@@ -649,7 +739,7 @@ mod tests {
             proxy_dll: "dxgi.dll".into(),
             installed_files: vec!["dxgi.dll".into()],
             backed_up_files: vec![],
-            installed_at: 0,
+            bridge_version:None, installed_at: 0,
         };
         write_manifest(dir, &m).unwrap();
         let dll = dir.join("dxgi.dll");

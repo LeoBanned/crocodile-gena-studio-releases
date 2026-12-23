@@ -1,6 +1,6 @@
 [package]
 name = "crocodile-gena-studio"
-version = "6.0.2"
+version = "6.1.0"
 license = "GPL-3.0-only"
 description = "CrocodileGena Studio desktop application"
 authors = ["CrocodileGena Studio"]

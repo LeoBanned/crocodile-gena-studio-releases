@@ -1,0 +1,6 @@
+{
+  "identifier": "smart-menu",
+  "description": "Listen for local operation progress in the smart context menu",
+  "windows": ["smart-menu"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

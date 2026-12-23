@@ -1003,3 +1003,15 @@
 .rr-progress {padding:16px 0}
 .rr-progress>div {flex:1;min-width:0;overflow-wrap:anywhere}
 .rr-progress progress {display:block;width:100%;margin-top:8px;accent-color:var(--accent)}
+
+#opti-workspace.unity-game :is(.rr-tabs, #opti-addons-panel, .opti-profiles-panel),
+#unity-pack.hidden { display:none !important; }
+.opti-tech-badge.unity { color:var(--text); background:rgba(134,191,255,.12); border-color:rgba(134,191,255,.3); }
+#opti-fg-nvgx-hint { display:block; line-height:1.45; overflow-wrap:anywhere; }
+
+#opti-workspace.scene-game :is(.rr-tabs, #opti-addons-panel, .opti-profiles-panel, #opti-install-btn),
+#opti-workspace.scene-game .opti-field:has(#opti-release-trigger),
+#opti-workspace.scene-game .opti-card:has(#opti-release-trigger) > .opti-card-head p {
+  display:none !important;
+}
+#scene-install { align-self:flex-start; margin-top:12px; }

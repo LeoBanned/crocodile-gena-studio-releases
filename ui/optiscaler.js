@@ -113,6 +113,7 @@
       return;
     }
 
+    clearBtn.title=t("Удаляет архивы и результаты анализа. Резервные копии сохранятся.","Removes archives and scan results. Backups are preserved.");
     const { bytes, files } = state.cacheInfo;
     if (bytes <= 0 || files <= 0) {
       sizeEl.textContent = t("Кэш пуст", "Cache is empty");
@@ -232,14 +233,34 @@
     custom: "DIR",
   };
 
+  let bridgeLatest = null;
+  let sceneLatest = null;
+  let sceneCheck = null;
+  function checkSceneVersion() {
+    if (!sceneCheck) {
+      sceneCheck = invoke("optiscaler_scene_latest")
+        .then(tag => { sceneLatest=tag; })
+        .catch(() => { sceneLatest=null; })
+        .finally(() => { sceneCheck=null; });
+    }
+    return sceneCheck;
+  }
+
   function getBadgeUpdates(badge) {
     if (!badge?.installed) return [];
+    if (badge.channel === "scene-feed") {
+      return !badge.sceneFeedDisabled && window.cgsSceneUpdate(badge.version,sceneLatest)
+        ? [{label:"Scene Feed",from:badge.version,to:sceneLatest}] : [];
+    }
     const updates = [];
     if (badge.version) {
       const latest = state.releases.nightly?.[0]?.tag;
       if (latest && badge.version.trim().toLowerCase() !== latest.toLowerCase()) {
         updates.push({ label: "OptiScaler", from: badge.version, to: latest });
       }
+    }
+    if (badge.bridgeVersion && bridgeLatest && badge.bridgeVersion !== bridgeLatest) {
+      updates.push({label:"UnityUpscalerBridge",from:badge.bridgeVersion,to:bridgeLatest});
     }
     if (badge.mfgVersion) {
       const latestMfg = state.mfgReleases?.[0]?.tag;
@@ -354,6 +375,14 @@
             continue;
           }
 
+          if (badge.channel==="scene-feed" || inspected.installedChannel==="scene-feed") {
+            if (badge.channel!=="scene-feed" || inspected.installedChannel!=="scene-feed" ||
+                badge.version!==inspected.installedVersion || !window.cgsSceneUpdate(inspected.installedVersion,sceneLatest)) continue;
+            setBatchProgress(true,prefix+" · Scene Feed "+sceneLatest,(i+1)+"/"+targets.length,null);
+            const result=await invoke("optiscaler_scene_update",{exe:exePath});
+            if (result?.rows?.some(row=>row.updated)) updatedCount++;
+            continue;
+          }
           const preservedConfig = {
             gpuPreset: "auto",
             upscaler: "auto",
@@ -378,6 +407,7 @@
           const current = getBadgeUpdates({
             installed: inspected.installed,
             version: inspected.installedVersion,
+            bridgeVersion: inspected.bridgeVersion,
             mfgVersion: inspected.mfgUnlockerVersion,
             xefgVersion: inspected.xefgVersion,
           });
@@ -387,7 +417,9 @@
           const needMfg = pending.some((u) => u.label === "MFG");
           const needXefg = pending.some((u) => u.label === "dlssg-to-xefg");
 
-          if (needOpti && latestOpti) {
+          const bundle = inspected.profile ? inspected.profile==="unity" : inspected.engine === "Unity";
+          if (bundle && !latestOpti) throw new Error(t("Нет доступной сборки OptiScaler","No OptiScaler build available"));
+          if ((needOpti || bundle) && latestOpti) {
             setBatchProgress(
               true,
               t(`${prefix}: OptiScaler ${latestOpti.tag}…`, `${prefix}: OptiScaler ${latestOpti.tag}…`),
@@ -410,7 +442,7 @@
           }
           if (state.batchCancelled) break;
 
-          if (needMfg && latestMfg) {
+          if (!bundle && needMfg && latestMfg) {
             setBatchProgress(
               true,
               t(`${prefix}: MFG Unlocker ${latestMfg.tag}…`, `${prefix}: MFG Unlocker ${latestMfg.tag}…`),
@@ -427,7 +459,7 @@
           }
           if (state.batchCancelled) break;
 
-          if (needXefg && latestXefg) {
+          if (!bundle && needXefg && latestXefg) {
             setBatchProgress(
               true,
               t(`${prefix}: dlssg-to-xefg ${latestXefg.tag}…`, `${prefix}: dlssg-to-xefg ${latestXefg.tag}…`),
@@ -443,7 +475,7 @@
             latestXefg.cached = true;
           }
 
-          if (needMfg || needXefg) {
+          if (!inspected.managed && !bundle && (needMfg || needXefg)) {
             await invoke("optiscaler_save_config", {
               request: { exePath, config: preservedConfig },
             });
@@ -522,7 +554,7 @@
     const query = ($("opti-library-search")?.value || "").trim().toLowerCase();
     const compatible = state.games.filter((g) => {
       const badge = state.badges.get(g.gameDir);
-      return Boolean(badge?.installed || (badge?.upscalers && badge.upscalers.length > 0));
+      return Boolean(badge?.installed || badge?.sceneFeedAvailable || (badge?.upscalers && badge.upscalers.length > 0));
     });
     const filtered = compatible.filter((g) =>
       `${g.name} ${g.appid || ""} ${g.launcherName || ""} ${g.gameDir} ${(state.badges.get(g.gameDir)?.upscalers || []).join(" ")}`.toLowerCase().includes(query)
@@ -663,6 +695,12 @@
         const badge = state.badges.get(game.gameDir);
         const badgeRow = document.createElement("div");
         badgeRow.className = "opti-card-badges";
+        if (badge?.sceneFeedAvailable) {
+          const pill=document.createElement("span");
+          pill.className="opti-tech-badge";
+          pill.textContent="Scene Feed · BETA";
+          badgeRow.appendChild(pill);
+        }
         for (const tech of badge?.upscalers || []) {
           const techPill = document.createElement("span");
           techPill.className = `opti-tech-badge ${tech.toLowerCase()}`;
@@ -723,7 +761,9 @@
     }
     try {
       const [steamRes, otherRes] = await Promise.all([
-        invoke("scan_installed_steam_games", { extraLibrary: state.extraLibrary || null }).catch(() => ({ games: [] })),
+        invoke("scan_installed_steam_games", { libraryPath: state.extraLibrary || null })
+          .catch(() => state.extraLibrary ? invoke("scan_installed_steam_games", { libraryPath: null }) : { games: [] })
+          .catch(() => ({ games: [] })),
         invoke("optiscaler_scan_launchers", { extraLibrary: state.extraLibrary || null }).catch(() => []),
       ]);
 
@@ -758,16 +798,21 @@
         });
         (badges || []).forEach((b) => state.badges.set(b.gameDir, b));
       }
+      const hasScene = [...state.badges.values()].some(b=>b.channel==="scene-feed" && !b.sceneFeedDisabled);
+      const hasBridge = [...state.badges.values()].some(b=>b.bridgeVersion);
+      await Promise.all([hasScene && checkSceneVersion(),hasBridge && invoke("optiscaler_bridge_latest")
+        .then(tag=>{bridgeLatest=tag;}).catch(()=>{bridgeLatest=null;})]);
       state.libraryScanned = true;
       const compatibleCount = state.games.filter((g) => {
         const b = state.badges.get(g.gameDir);
-        return Boolean(b?.installed || (b?.upscalers && b.upscalers.length > 0));
+        return Boolean(b?.installed || b?.sceneFeedAvailable || (b?.upscalers && b.upscalers.length > 0));
       }).length;
       if (status) {
         status.textContent = t(
-          `Найдено игр с апскейлерами: ${compatibleCount}. Игры сгруппированы по лаунчерам.`,
-          `Games with upscalers found: ${compatibleCount}. Grouped by launcher.`
+          `Найдено игр для OptiScaler: ${compatibleCount}. Игры сгруппированы по лаунчерам.`,
+          `Games found for OptiScaler: ${compatibleCount}. Grouped by launcher.`
         );
+        if (hasScene && !sceneLatest) status.textContent += t(" Не удалось проверить совместимую пару Scene Feed.", " Could not verify a matching Scene Feed release.");
       }
       renderLibrary();
     } catch (err) {
@@ -800,6 +845,7 @@
   }
 
   function hasOptiUpdate() {
+    if (state.game?.installedChannel==="scene-feed") return false;
     const latest = state.releases.nightly?.[0]?.tag;
     if (!latest || !state.game?.installed) return false;
     const installedVer = (state.game?.installedVersion || "").trim();
@@ -1398,36 +1444,63 @@
     }
   }
 
+  function isUnity() { return state.game?.profile ? state.game.profile==="unity" : state.game?.engine==="Unity"; }
+
+  function renderFgOptions(select, choices, value) {
+    select.replaceChildren(...Object.entries(choices).map(([v,label]) => new Option(label,v)));
+    // Keep an existing INI value visible without offering it as a new choice.
+    if (!Object.hasOwn(choices,value)) {
+      const current = new Option(value,value);
+      current.hidden = current.disabled = true;
+      select.add(current);
+    }
+    select.value = value;
+  }
+
+  function renderFg() {
+    for (const [field, , id, choices] of window.cgsFgFields(isUnity())) {
+      const select = $(id);
+      const value = state.config[field] || "auto";
+      renderFgOptions(select, choices, value);
+      select.disabled = state.operating;
+    }
+    $("opti-fg-nvgx-hint").textContent = t("Изменения FG могут потребовать перезапуска игры.", "FG changes may require restarting the game.");
+  }
+
+  let pendingFg = Promise.resolve();
+  function changeFg(field, value) {
+    const exe = state.selectedExe;
+    const game = state.game;
+    const previous = state.config[field];
+    state.config[field] = value;
+    renderFg();
+    renderProfileCards();
+    if (!invoke || !game?.installed || !exe || state.operating) return;
+    pendingFg = pendingFg.then(async () => {
+      try {
+        const raw = await invoke("optiscaler_fg_change", {exe, resolved:null, field, value});
+        if (game !== state.game || exe !== state.selectedExe) return;
+        game.rawIni = raw;
+        if ($("opti-raw-ini")) $("opti-raw-ini").value = raw;
+        flashAutosaveBadge(t("Сохранено","Saved"));
+      } catch(err) {
+        if (game === state.game && exe === state.selectedExe && state.config[field] === value) {
+          state.config[field] = previous;
+          renderFg();
+        }
+        toast(errorText(err),"error");
+      }
+    });
+  }
+
   function renderConfigControls() {
     const upscaler = $("opti-upscaler");
     if (upscaler) upscaler.value = "auto";
     const spoofing = $("opti-spoofing");
     if (spoofing) spoofing.value = state.config.spoofing || "auto";
     const fgEnabled = $("opti-fg-enabled");
-    if (fgEnabled) fgEnabled.value = state.config.fgEnabled || "auto";
-    const fgInput = $("opti-fg-input");
-    if (fgInput) {
-      const val = state.config.fgInput || "auto";
-      fgInput.value = [...fgInput.options].some((o) => o.value === val) ? val : "auto";
-    }
-    const fgOutput = $("opti-fg-output");
-    if (fgOutput) {
-      const val = state.config.fgOutput || "auto";
-      fgOutput.value = [...fgOutput.options].some((o) => o.value === val) ? val : "auto";
-    }
-    const fgNvgx = $("opti-fg-nvgx");
-    const fgHint = $("opti-fg-nvgx-hint");
-    const pluginsReady = Boolean(state.game?.fgPluginsInstalled);
-    if (fgNvgx) {
-      fgNvgx.disabled = !pluginsReady;
-      const val = state.config.fgNvgx || "auto";
-      fgNvgx.value = [...fgNvgx.options].some((o) => o.value === val) ? val : "auto";
-    }
-    if (fgHint) {
-      fgHint.textContent = pluginsReady
-        ? t("FG-плагины обнаружены — доступно для выбора.", "FG plugins detected — available.")
-        : t("Доступно после установки FG-плагинов.", "Available after installing FG plugins.");
-    }
+    if (fgEnabled) renderFgOptions(fgEnabled, {true:t("Включено","On")}, state.config.fgEnabled || "auto");
+    renderFg();
     renderMfgControlsOnly();
     renderXefgControlsOnly();
     const shortcut = $("opti-shortcut");
@@ -1469,6 +1542,26 @@
     const game = state.game;
     if (!game) return;
 
+    const sceneInstalled=game.installedChannel==="scene-feed";
+    const scene=game.profile ? game.profile==="scene-feed" : !isUnity() && (sceneInstalled || (!game.installed && game.sceneFeedAvailable));
+    $("opti-workspace").classList.toggle("scene-game", Boolean(scene));
+    $("scene-pack").classList.toggle("hidden", !scene);
+    renderSceneButton(game);
+    $("scene-description").textContent=sceneInstalled
+      ? game.installedVersion + " · " + t("Proxy DLL и MFGUnlocker обновляются вместе. Настройки сохраняются.","Proxy DLL and MFGUnlocker update together. Settings are preserved.")
+      : t("Для игр без встроенного апскейлера. Плагин ищет данные для масштабирования и генерации кадров. Совместимость зависит от игры. Перед установкой закройте игру.","For games without native upscaling. The plugin looks for data for upscaling and frame generation. Compatibility varies. Close the game first.");
+    $("scene-components").textContent=t("Nightly с полным набором Streamline, специальной Proxy DLL и одним плагином MFGUnlocker.asi.","Nightly with full Streamline, a matched proxy DLL and MFGUnlocker.asi as the only plugin.");
+    $("opti-workspace").classList.toggle("unity-game", isUnity());
+    $("unity-pack").classList.toggle("hidden", !isUnity());
+    if (isUnity()) {
+      if (rr.open) showTools(false);
+      $("unity-pack-status").textContent = game.unityBridgeInstalled && game.mfgUnlockerInstalled && game.xefgInstalled
+        ? [t("Комплект установлен","Bundle installed"), game.bridgeVersion && "Bridge "+game.bridgeVersion, game.mfgUnlockerVersion && "MFGUnlocker " + game.mfgUnlockerVersion,
+           game.xefgVersion && "dlssg-to-xefg " + game.xefgVersion].filter(Boolean).join(" · ")
+        : t("Все три компонента установятся вместе с OptiScaler.", "All three components will install with OptiScaler.");
+      $("unity-pack-note").textContent = "Upscaler → DLSS-G → MFGUnlocker · " +
+        t("При установке загружаются последние версии компонентов.", "Installation downloads the latest component versions.");
+    }
     const titleEl = $("opti-game-title");
     if (titleEl) titleEl.textContent = game.gameName;
     const engineEl = $("opti-engine-value");
@@ -1540,7 +1633,9 @@
       installBtn.disabled = state.operating || !game.exes?.length;
       const span = installBtn.querySelector("span");
       if (span) {
-        span.textContent = game.installed
+        span.textContent = isUnity()
+          ? (game.installed ? t("Обновить комплект Unity", "Update Unity bundle") : t("Установить комплект Unity", "Install Unity bundle"))
+          : game.installed
           ? t("Обновить / переустановить OptiScaler", "Update / Reinstall OptiScaler")
           : t("Установить OptiScaler", "Install OptiScaler");
       }
@@ -1553,20 +1648,28 @@
     renderXefgReleases();
   }
 
-  async function inspectGame(path, displayName = "") {
+  async function inspectGame(path, displayName = "", previous = null) {
     if (!invoke || !path || state.inspecting || rr.busy) return;
     state.inspecting = true;
     renderUpdateAllButton();
     reportBusy("opti-inspect", true);
     try {
       const result = await invoke("optiscaler_inspect", { path });
+      if (previous && result.selectedExe === path) {
+        result.gameDir = previous.gameDir;
+        result.exes = previous.exes.map(item=>item.path===path ? (result.exes.find(x=>x.path===path) || item) : item);
+      }
       if (displayName) result.gameName = displayName;
       state.game = result;
+      if (result.installedChannel==="scene-feed") checkSceneVersion().then(()=>{
+        if(state.game===result) renderSceneButton(result);
+        if(state.libraryScanned && !state.batchUpdating) renderLibrary();
+      });
       state.selectedExe = result.selectedExe || result.exes?.[0]?.path || "";
       const detectedProxy = (result.installedProxy || "").toLowerCase();
       state.proxy = PROXIES.includes(detectedProxy)
         ? detectedProxy
-        : result.isVulkan
+        : result.isVulkan || (result.sceneFeedAvailable && result.exes?.find(x=>x.path===state.selectedExe)?.existingProxies?.includes("dxgi.dll"))
           ? "winmm.dll"
           : "dxgi.dll";
       if (result.config) {
@@ -1584,6 +1687,9 @@
           loadAsiPlugins: Boolean(result.config.loadAsiPlugins),
           logToFile: Boolean(result.config.logToFile),
         };
+      }
+      if (isUnity() && !result.installed) {
+        Object.assign(state.config,{fgInput:"upscaler",fgOutput:"dlssg",fgNvgx:"MFGUnlocker"});
       }
       setLogs([]);
       setDetailMode(true);
@@ -1629,6 +1735,8 @@
 
   function setOperatingUi(operating) {
     state.operating = operating;
+    $("scene-install").disabled = operating;
+    for (const [, , id] of window.cgsFgFields()) $(id).disabled = operating;
     $("rr-main").disabled = $("rr-tools").disabled = $("opti-back").disabled = operating;
     const cancelBtn = $("opti-cancel-btn");
     const installBtn = $("opti-install-btn");
@@ -1650,8 +1758,42 @@
     renderUpdateAllButton();
   }
 
+  function renderSceneButton(game) {
+    const update=window.cgsSceneUpdate(game.installedVersion,sceneLatest);
+    $("scene-install").textContent=game.installedChannel==="scene-feed"
+      ? (update ? t("Обновить до ","Update to ")+sceneLatest : t("Проверить и обновить","Check and update"))
+      : t("Установить Scene Feed","Install Scene Feed");
+  }
+
+  async function installScene() {
+    const updating=state.game?.installedChannel==="scene-feed";
+    if (!invoke || state.operating || state.inspecting || isUnity() || (!updating && !state.game?.sceneFeedAvailable) || !state.selectedExe) return;
+    const exe=state.selectedExe, name=state.game.gameName, game=state.game;
+    clearTimeout(autosaveTimer);
+    setOperatingUi(true);
+    reportBusy("opti-profile",true);
+    setProgress(true,"Scene Feed · MFGUnlocker","",null);
+    try {
+      const result=updating ? await invoke("optiscaler_scene_update",{exe})
+        : await invoke("optiscaler_scene_feed",{exe,proxy:state.proxy});
+      toast(result.title);
+      await inspectGame(exe,name,game);
+      const badges=await invoke("optiscaler_scan_badges",{gameDirs:[game.gameDir]});
+      for (const badge of badges || []) state.badges.set(badge.gameDir,badge);
+      renderLibrary();
+    } catch(error) {
+      toast(errorText(error),"error");
+    } finally {
+      setProgress(false);
+      reportBusy("opti-profile",false);
+      setOperatingUi(false);
+      renderDetail();
+    }
+  }
+
   async function applyQuickProfile(profileId) {
     if (!invoke || state.operating || !state.selectedExe) return;
+    if (isUnity()) return;
     if (profileId !== "no_fg" && profileId !== "with_fg") return;
 
     const mode = state.addonMode || "mfg";
@@ -1858,6 +2000,11 @@
     const latestRel = state.releases.nightly?.[0];
     if (!latestRel) return;
 
+    if (isUnity()) {
+      state.selectedReleaseTag=latestRel.tag;
+      state.localArchivePath="";
+      return installOptiscaler();
+    }
     const hadMfg = Boolean(state.game?.mfgUnlockerInstalled);
     const hadXefg = Boolean(state.game?.xefgInstalled);
     const updateMfg = hadMfg && hasMfgUpdate() && Boolean(state.mfgReleases[0]);
@@ -1949,7 +2096,7 @@
         if (Array.isArray(xefgRes?.logs)) combinedLogs.push(...xefgRes.logs);
       }
 
-      await invoke("optiscaler_save_config", {
+      if (!state.game?.managed) await invoke("optiscaler_save_config", {
         request: { exePath: state.selectedExe, config: preservedConfig },
       });
 
@@ -2391,6 +2538,7 @@
   ];
 
   function showTools(open) {
+    if (open && isUnity()) return;
     rr.open=open;
     for(const [id,selected] of [["rr-main",!open],["rr-tools",open]]) {
       $(id).classList.toggle("active",selected);
@@ -2522,8 +2670,27 @@
     $("rr-cancel").onclick = () => cancelInstall();
     window.addEventListener("cgs:language-changed", renderTools);
     renderTools();
+    $("scene-install").addEventListener("click",installScene);
     $("opti-library-scan")?.addEventListener("click", scanSteamLibrary);
     $("opti-library-search")?.addEventListener("input", renderLibrary);
+    const steamPlugin = $("opti-steam-plugin");
+    if (steamPlugin) {
+      const translatePlugin = () => {
+        steamPlugin.title = t("Установить или обновить Crocodile OptiScaler в Millennium", "Install or update Crocodile OptiScaler in Millennium");
+        steamPlugin.querySelector("span").textContent = t("Плагин Steam","Steam plugin");
+      };
+      translatePlugin();
+      window.addEventListener("cgs:language-changed", translatePlugin);
+      steamPlugin.onclick = async () => {
+        if (!invoke || steamPlugin.disabled) return;
+        steamPlugin.disabled = true;
+        try {
+          await invoke("millennium_install_opti");
+          toast(t("Перезапустите Steam и включите Crocodile OptiScaler в плагинах Millennium.", "Restart Steam and enable Crocodile OptiScaler in Millennium plugins."));
+        } catch (error) { toast(String(error), "error"); }
+        finally { steamPlugin.disabled = false; }
+      };
+    }
     $("opti-library-folder")?.addEventListener("click", async () => {
       if (!invoke) return;
       try {
@@ -2677,10 +2844,8 @@
     });
 
     $("opti-exe-select")?.addEventListener("change", (e) => {
-      state.selectedExe = e.target.value;
-      const exe = currentExeObj();
-      if (exe?.installedProxy) state.proxy = exe.installedProxy;
-      renderProxies();
+      clearTimeout(autosaveTimer);
+      inspectGame(e.target.value, state.game?.gameName, state.game);
     });
 
     $("opti-spoofing")?.addEventListener("change", (e) => {
@@ -2691,18 +2856,9 @@
       state.config.fgEnabled = e.target.value;
       scheduleAutosaveConfig();
     });
-    $("opti-fg-input")?.addEventListener("change", (e) => {
-      state.config.fgInput = e.target.value;
-      scheduleAutosaveConfig();
-    });
-    $("opti-fg-output")?.addEventListener("change", (e) => {
-      state.config.fgOutput = e.target.value;
-      scheduleAutosaveConfig();
-    });
-    $("opti-fg-nvgx")?.addEventListener("change", (e) => {
-      state.config.fgNvgx = e.target.value;
-      scheduleAutosaveConfig();
-    });
+    for (const [field, , id] of window.cgsFgFields()) {
+      $(id).addEventListener("change", e => changeFg(field, e.target.value));
+    }
     $("opti-shortcut")?.addEventListener("change", (e) => {
       state.config.shortcutKey = e.target.value;
       scheduleAutosaveConfig();

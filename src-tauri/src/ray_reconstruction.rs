@@ -69,7 +69,7 @@ fn generation(name: &str) -> Option<u8> {
     None
 }
 
-fn adapters() -> Vec<String> {
+pub(super) fn adapters() -> Vec<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -271,7 +271,7 @@ fn inventory(data: &Path) -> Result<Vec<String>, String> {
 
 // Stage and validate everything before touching the game's files. On a locked
 // destination, restore the original entries in reverse order.
-fn commit(
+pub(super) fn commit(
     root: &Path,
     stage: &Path,
     entries: Vec<(PathBuf, Option<PathBuf>)>,
@@ -416,6 +416,7 @@ pub(super) fn remove_managed(root: &Path) -> Result<(), String> {
 }
 
 fn install(root: &Path, tool: Tool, rdna: u8, app: Option<&AppHandle>) -> Result<(), String> {
+    super::unity::reject_single(root)?;
     if !matches!(rdna, 3 | 4) {
         return Err("Требуется AMD RDNA 3 или 4".into());
     }

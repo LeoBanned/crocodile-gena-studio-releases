@@ -21,9 +21,17 @@ async function check(browser, id) {
         calls.push([cmd, args]);
         if (cmd === "smart_height") return;
         if (cmd === "smart_action" && id==="dashboard") return;
+        if (cmd === "optiscaler_fg_change") return "";
+        if (cmd === "optiscaler_scene_latest") return 'v1.9.0';
         if (cmd === "smart_info") {
+          if(id==="sceneUpdate")return {name:"Game",engine:"Standard",exe:"C:/Games/Test/Game.exe",resolved:"C:/Games/Test",tags:[],installed:true,sceneInstalled:true,fgConfig:{fgInput:"plugin"},version:"Scene Feed v1.8.1",actions:["update","uninstall"]};
+          if(id==="scene")return {name:"Game",engine:"Standard",exe:"C:/Games/Test/Game.exe",resolved:"C:/Games/Test",tags:[],installed:false,actions:["sceneFeed"]};
+          if (id==="unity" || id==="fg") return {name:"Test Unity",engine:"Unity",exe:"C:/Games/Test/Game.exe",
+            resolved:"C:/Games/Test",tags:[],installed:id==="fg",managed:true,proxy:"dxgi.dll",
+            fgConfig:{fgInput:"auto",fgOutput:"auto",fgNvgx:"auto"},
+            actions:id==="fg"?["update","uninstall"]:["noFg","withFg"]};
           if(id==="dashboard") return {name:"Silver Palace",engine:"Unreal Engine",exe:"C:/Games/Silver Palace/SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe",
-            resolved:"C:/Games/Silver Palace",tags:["DLSS","FSR","XeSS"],installed:true,managed:true,disabled:false,
+            resolved:"C:/Games/Silver Palace",tags:["DLSS","FSR","XeSS"],installed:true,managed:true,disabled:false,fgConfig:{fgInput:"upscaler"},
             version:"nightly-20261218",proxy:"winmm.dll",fps:false,overlay:true,actions:["update","uninstall","backupSaves","openGameDir","hvAdd"]};
           if(id==="restore") return {name:"Titanfall 2",exe:"C:/Games/Test/Game.exe",resolved:"C:/Games/Test",
             tags:[],installed:false,actions:["hvAdd","backupSaves"],backups:Array.from({length:5},(_,i)=>({
@@ -57,9 +65,44 @@ async function check(browser, id) {
     };
   }, id);
   await page.goto(pathToFileURL(path.resolve(__dirname, "../ui/smart-menu.html")).href);
+  if(id==="sceneUpdate"){
+    await page.getByText("Обновить Scene Feed до v1.9.0").waitFor();
+    assert.doesNotMatch(await page.locator("main").innerText(),/Генерация кадров/);
+    await page.getByText("Обновить Scene Feed до v1.9.0").click();
+    await page.waitForFunction(()=>calls.some(([cmd,args])=>cmd==="smart_operation" && args.id==="update"));
+    assert.deepEqual(errors,[]);
+    await page.close();
+    return;
+  }
+  if(id==="scene"){
+    await page.getByText("Установить Scene Feed").click();
+    assert.match(await page.locator("main").innerText(),/Plugin → DLSS-G → MFGUnlocker/);
+    await page.getByText("Установить",{exact:true}).click();
+    await page.waitForFunction(()=>calls.some(([cmd,args])=>cmd==="smart_operation" && args.id==="sceneFeed"));
+    assert.deepEqual(errors,[]);
+    await page.close();
+    return;
+  }
+  if(id==="unity" || id==="fg") {
+    const main=page.locator("main");
+    await main.locator("button").first().waitFor();
+    assert.doesNotMatch(await main.innerText(),/Инструменты|без FG|с FG/);
+    if(id==="unity"){
+      await page.getByText("Установить комплект Unity").click();
+      assert.match(await main.innerText(), /UnityUpscalerBridge \+ MFGUnlocker \+ dlssg-to-xefg/);
+    } else {
+      assert.doesNotMatch(await main.innerText(),/Генерация кадров/);
+      assert.doesNotMatch(await main.innerText(),/Проверить файлы/);
+    }
+    assert.deepEqual(errors,[]);
+    await page.close();
+    return;
+  }
   if(id==="dashboard"){
     const sw=page.getByRole("switch",{name:"OptiScaler"});
     await sw.waitFor();
+    await page.getByText("Генерация кадров",{exact:true}).waitFor();
+    assert.equal(await page.getByText("Проверить файлы").count(),0);
     if(process.env.CGS_MENU_SHOTS){
       await page.waitForTimeout(350);
       const height=await page.evaluate(()=>calls.filter(([cmd])=>cmd==="smart_height").at(-1)[1].height);
@@ -211,7 +254,7 @@ async function check(browser, id) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CGS_BROWSER});
   try {
-    for(const id of ["dashboard","restore","hvFolder","folder","rr","withFg","noFg","update","uninstall","backupSaves","hvAdd"]) {
+    for(const id of ["sceneUpdate","scene","unity","fg","dashboard","restore","hvFolder","folder","rr","withFg","noFg","update","uninstall","backupSaves","hvAdd"]) {
       await check(browser,id);
       console.log(id,"OK");
     }

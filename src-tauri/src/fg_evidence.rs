@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 // The two quick presets use NVNGXFG and Upscaler respectively.
-#[derive(Default)]
+#[derive(Default,serde::Serialize,serde::Deserialize)]
 pub(super) struct FgEvidence {
     pub(super) incomplete: bool,
     pub(super) spatial_fsr: bool,
@@ -15,6 +15,15 @@ pub(super) struct FgEvidence {
 }
 
 impl FgEvidence {
+    pub(super) fn merge_exe(&mut self, exe: Self) {
+        self.incomplete |= exe.incomplete;
+        self.spatial_fsr |= exe.spatial_fsr;
+        self.exe_fg |= exe.exe_fg;
+        self.other_fg |= exe.other_fg;
+        self.partial |= exe.partial;
+        self.upscale |= exe.upscale;
+        self.dlssg |= exe.dlssg;
+    }
     pub(super) fn observe_dll(&mut self, root: &Path, path: &Path, name: &str) {
         let flag = match name {
             "nvngx_dlss.dll"

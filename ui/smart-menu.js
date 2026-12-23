@@ -52,7 +52,9 @@
 
   const icons = {
     restore:"M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2",
+    fgSettings:"M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11M9 4h4v4H9zM15 10h4v4h-4zM6 16h4v4H6z",
     tools:"M4 5h16v14H4zM8 5V2h8v3M4 11h16M10 10v3h4v-3",
+    sceneFeed:"M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5",
     noFg:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
     withFg:"M3 4h18v12H3zM8 20h8M12 7v6m-3-3h6",
     update:"M20 10a8 8 0 1 0-1 7M20 4v6h-6",
@@ -68,7 +70,9 @@
     saves:t("Сохранения","Saves"),
     openGameDir:t("Открыть папку игры","Open game folder"),
     restore:t("Восстановить сейвы","Restore saves"),
+    fgSettings:t("Генерация кадров","Frame Generation"),
     tools:t("Инструменты","Tools"),
+    sceneFeed:t("Установить Scene Feed","Install Scene Feed"),
     noFg:t("Установить OptiScaler без FG","Install OptiScaler without FG"),
     withFg:t("Установить OptiScaler с FG","Install OptiScaler with FG"),
     update:t("Обновить OptiScaler / FG","Update OptiScaler / FG"),
@@ -80,7 +84,7 @@
     disable:t("Временно отключить","Temporarily disable"), enable:t("Включить OptiScaler","Enable OptiScaler"),
   };
   let info, busy = false, closing = false, operating = false;
-  const inline = new Set(["noFg","withFg","update","uninstall","backupSaves","hvAdd"]);
+  const inline = new Set(["sceneFeed","noFg","withFg","update","uninstall","backupSaves","hvAdd"]);
   const updateLabel = labels.update;
   function close() {
     if (!operating && !closing) { closing = true; invoke("close_window").catch(() => {closing=false;}); }
@@ -109,7 +113,7 @@
     el.onclick=()=>{ if(!busy) fn(); };
     if(id==="back") el.classList.add("back");
     if (id==="uninstall") el.className="danger";
-    if (["noFg","withFg","update"].includes(id)) el.className="primary";
+    if (["sceneFeed","noFg","withFg","update"].includes(id)) el.className="primary";
     if (!el.isConnected) $("main").append(el);
     return el;
   }
@@ -150,7 +154,7 @@
     line([info.version,info.proxy].filter(Boolean).join(" · ") || t("Установлен","Installed"),"build",copy);
     if(typeof info.disabled==="boolean") {
       toggle("OptiScaler",!info.disabled,()=>run(info.disabled?"enable":"disable"),card);
-    } else line(info.managed?t("Проверить","Check"):t("Вручную","Manual"),"manual",card);
+    } else line(info.managed?t("Статус неизвестен","Unknown status"):t("Вручную","Manual"),"manual",card);
   }
   function uninstallButton() {
     if(!info.disabled && info.actions.includes("uninstall")) button("uninstall",()=>{
@@ -176,9 +180,31 @@
     status(info.installed ? "" : !info.exe ? t("Не найден игровой EXE","Game EXE not found") :
       info.tags.length ? reason : info.spatialFsr ? t("Найден FSR 1. Совместимый апскейлер не подтверждён.","FSR 1 detected. No compatible upscaler confirmed.") :
       t("Совместимый апскейлер не обнаружен","No compatible upscaler detected"));
+    const unity=info.profile ? info.profile==="unity" : info.engine==="Unity";
+    if(unity) status(info.installed && info.unityBridge && info.mfg && info.xefg ? "" : "UnityUpscalerBridge + MFGUnlocker + dlssg-to-xefg");
     if(info.installed) summary();
+    if(!unity && !info.installed && !info.tags.length && actions.includes("sceneFeed")){
+      button("sceneFeed",()=>{
+        page();
+        status("Scene Feed · BETA");
+        const box=line("","operation");
+        line("Plugin → DLSS-G → MFGUnlocker","headline",box);
+        line(t("Для игр без встроенного апскейлера. Плагин ищет данные для масштабирования и генерации кадров. Совместимость зависит от игры.","For games without native upscaling. The plugin looks for data for upscaling and frame generation. Compatibility varies."),"note",box);
+        line(t("Nightly с полным набором Streamline, специальной Proxy DLL и одним плагином MFGUnlocker.asi. Закройте игру.","Nightly with full Streamline, a matched proxy DLL and MFGUnlocker.asi as the only plugin. Close the game."),"changed",box);
+        line(info.exe,"location",box);
+        button("sceneFeed",()=>run("sceneFeed"),t("Установить","Install"));
+        button("back",render).focus();
+      });
+    }
+    if(unity && actions.some(id=>id==="noFg" || id==="withFg")) {
+      button("noFg",confirmUnity,t("Установить комплект Unity","Install Unity bundle"));
+    }
     for(const id of actions) {
-      if(id==="update" && !info.disabled) button(id,()=>run(id));
+      if(id==="update" && !info.disabled) {
+        const update=button(id,()=>run(id),unity?t("Обновить комплект Unity","Update Unity bundle"):labels[id]);
+        if(info.sceneInstalled) update.dataset.sceneUpdate="true";
+      }
+      if(unity) continue;
       if(id!=="noFg" && id!=="withFg") continue;
       const item=button(id,()=>confirmProfile(id));
       if(id===suggested) {
@@ -189,8 +215,9 @@
         item.title=reason;
       }
     }
+    if(info.exe && info.installed && info.fgConfig && !info.sceneInstalled && !unity && info.tags.length) nav("fgSettings",fgView);
     if(info.installed) uninstallButton();
-    if(info.exe && (info.installed || info.tags.length)) nav("tools",toolsView);
+    if(!unity && !info.sceneInstalled && info.exe && (info.installed || info.tags.length)) nav("tools",toolsView);
     if($("main").childElementCount && actions.some(id=>["backupSaves","openGameDir","hvAdd"].includes(id))) line("","divider");
     if(actions.includes("backupSaves")) nav("saves",savesView);
     if(actions.includes("openGameDir")) button("openGameDir",()=>run("openGameDir"));
@@ -335,6 +362,54 @@
     finally { busy=false; }
   }
 
+  function confirmUnity() {
+    page();
+    status(t("Установка для Unity","Unity installation"));
+    const box=line("","operation");
+    line("OptiScaler Nightly","headline",box);
+    line("Upscaler → DLSS-G → MFGUnlocker","note",box);
+    line("UnityUpscalerBridge + MFGUnlocker + dlssg-to-xefg","changed",box);
+    line(t("Закройте игру перед установкой. Совместимость зависит от игры.",
+           "Close the game before installing. Compatibility varies by game."),"note",box);
+    line(info.exe,"location",box);
+    button("noFg",()=>run("noFg"),t("Установить","Install"));
+    button("back",render).focus();
+  }
+
+  function fgView() {
+    sub("fgSettings");
+    for (const [field,label,,choices] of window.cgsFgFields(false)) {
+      const row=button("fgSettings",()=>pickFg(field,label,choices),label);
+      row.classList.add("fg-choice","nav");
+      const value=info.fgConfig[field];
+      line(Object.hasOwn(choices,value) ? choices[value] : (value || "—"),"fg-value",row);
+    }
+    line(t("Выбор сразу записывается в OptiScaler.ini. Может потребоваться перезапуск игры.",
+           "Saved to OptiScaler.ini immediately. A game restart may be needed."),"note fg-help");
+  }
+
+  function pickFg(field,label,choices) {
+    page();
+    status(label);
+    button("back",fgView).focus();
+    for(const [value,name] of Object.entries(choices)) {
+      const row=button("fgSettings",async()=>{
+        if(info.fgConfig[field]===value) return fgView();
+        busy=operating=true;
+        try {
+          await invoke("optiscaler_fg_change",{exe:info.exe,resolved:info.resolved,field,value});
+          info.fgConfig[field]=value;
+          fgView();
+          status(t("Сохранено","Saved")+" · "+label+" → "+name);
+        } catch(e) { status(String(e),"warn"); }
+        finally { busy=operating=false; }
+      },name);
+      row.classList.add("fg-choice");
+      row.setAttribute("aria-pressed",String(info.fgConfig[field]===value));
+      if(info.fgConfig[field]===value) line("✓","fg-value",row);
+    }
+  }
+
   function confirmProfile(id) {
     page();
     status(labels[id]);
@@ -402,7 +477,7 @@
     $("#close").disabled=true;
     $("#studio").disabled=true;
     page();
-    status(rr ? rrNames[rr.tool] : labels[id]);
+    status(rr ? rrNames[rr.tool] : info.engine==="Unity" && ["noFg","withFg","update"].includes(id) ? "OptiScaler · Unity" : labels[id]);
     const box=line("","operation");
     const ring=line("","ring",box);
     const number=line("…","percent",ring);
@@ -492,7 +567,15 @@
       document.body.style.removeProperty("--art");
     }
     info=data;
-    labels.update=updateLabel;
+    labels.update=info.sceneInstalled ? t("Обновить Scene Feed","Update Scene Feed") : updateLabel;
+    if(info.sceneInstalled && !info.disabled && info.actions.includes("update")) {
+      invoke("optiscaler_scene_latest").then(tag=>{
+        if(info!==data || !window.cgsSceneUpdate(data.version,tag)) return;
+        labels.update=t("Обновить Scene Feed до ","Update Scene Feed to ")+tag;
+        const btn=document.querySelector("[data-scene-update]");
+        if(btn?.lastChild?.nodeType===Node.TEXT_NODE) btn.lastChild.textContent=labels.update;
+      }).catch(()=>{});
+    }
     $("h1").textContent=info.name;
     $("h1").title=info.name;
     $("#meta").textContent=[engine(),info.vulkan?"Vulkan":"",...info.tags].filter(Boolean).join("  ·  ") || t("Локальная игра","Local game");

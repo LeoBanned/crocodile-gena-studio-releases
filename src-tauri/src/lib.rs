@@ -360,6 +360,7 @@ pub fn run() {
             steam_patch::steam_patch_restore,
             luatools::luatools_game_detail,
             luatools::luatools_names,
+            millennium::millennium_install_opti,
             millennium::millennium_plugin_status,
             millennium::millennium_install_plugin,
             millennium::millennium_remove_plugin,
@@ -396,6 +397,10 @@ pub fn run() {
             partners::partners_catalog,
             optiscaler::optiscaler_releases,
             optiscaler::optiscaler_inspect,
+            optiscaler::optiscaler_scene_feed,
+            optiscaler::optiscaler_scene_latest,
+            optiscaler::optiscaler_bridge_latest,
+            optiscaler::optiscaler_scene_update,
             optiscaler::optiscaler_scan_launchers,
             optiscaler::optiscaler_scan_badges,
             optiscaler::optiscaler_install,
@@ -417,6 +422,7 @@ pub fn run() {
             optiscaler::ray_reconstruction::rr_status,
             optiscaler::ray_reconstruction::rr_latest,
             optiscaler::ray_reconstruction::rr_apply,
+            optiscaler::smart_menu::optiscaler_fg_change,
             optiscaler::smart_menu::smart_info,
             optiscaler::smart_menu::smart_height,
             optiscaler::smart_menu::smart_action,
@@ -448,6 +454,7 @@ pub fn run() {
             tray::exit_app,
         ])
         .setup(move |app| {
+            if let Ok(base) = app.path().app_local_data_dir() { optiscaler::init_cache(base); }
             if smart {
                 optiscaler::smart_menu::show(app.handle())?;
                 return Ok(());

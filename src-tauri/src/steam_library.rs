@@ -143,7 +143,7 @@ pub(crate) fn parse_vdf(content: &str) -> Result<Value, String> {
     object(&tokens, &mut 0, false, 0)
 }
 
-fn normalized_library(path: &Path) -> Option<PathBuf> {
+pub(crate) fn normalized_library(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_string_lossy();
     let root = if name.eq_ignore_ascii_case("common")
         && path
@@ -312,6 +312,10 @@ pub(crate) fn scan_libraries(
     let mut found = BTreeMap::new();
     for root in &roots {
         for mut game in games_in_library(root, &mut warnings) {
+            // These utilities can also appear while Steam is rebuilding its metadata.
+            if matches!(game.appid, 431960 | 4940750) {
+                continue;
+            }
             if let Some(data) = cache.get(&game.appid) {
                 if matches!(
                     data.pointer("/common/type")
@@ -555,13 +559,63 @@ fn parse_appinfo(bytes: &[u8]) -> Result<BTreeMap<u64, Value>, String> {
     Ok(apps)
 }
 
+// Steam v42 splits appinfo across numbered files. Each shard has its own
+// key table. Use section lengths rather than assuming fixed-size index entries.
+fn parse_appinfo_shard(bytes: &[u8]) -> Result<BTreeMap<u64, Value>, String> {
+    let mut reader = BinaryReader { bytes, pos: 0 };
+    if reader.u32()? != 0x0756442a {
+        return Err("Неизвестный формат части appinfo".into());
+    }
+    reader.take(12)?; // universe, shard number, shard count
+    let count = reader.u32()? as usize;
+    let index_size = reader.u32()? as usize;
+    let key_count = reader.u32()? as usize;
+    let key_size = reader.u32()? as usize;
+    let data_size = reader.u32()? as usize;
+    reader.take(8)?;
+    reader.take(index_size)?;
+    let mut table = BinaryReader { bytes: reader.take(key_size)?, pos: 0 };
+    if key_count > key_size || key_count > 1_000_000 || count > data_size / 20 {
+        return Err("Некорректная таблица appinfo".into());
+    }
+    let keys = (0..key_count).map(|_| table.text()).collect::<Result<Vec<_>, _>>()?;
+    let mut data = BinaryReader { bytes: reader.take(data_size)?, pos: 0 };
+    let mut apps = BTreeMap::new();
+    for _ in 0..count {
+        data.take(20)?; // per-record digest
+        let mut record = data.object(Some(&keys), 0)?;
+        let app = record.get_mut("appinfo").map(Value::take).unwrap_or(record);
+        if let Some(id) = app.get("appid").and_then(Value::as_u64).filter(|id| *id != 0) {
+            apps.insert(id, app);
+        }
+    }
+    Ok(apps)
+}
+
 pub(crate) fn read_appinfo(steam: &Path) -> Result<BTreeMap<u64, Value>, String> {
-    let path = steam.join("appcache/appinfo.vdf");
-    if fs::metadata(&path)
-        .map_err(|error| error.to_string())?
-        .len()
-        > 256 * 1024 * 1024
-    {
+    let cache = steam.join("appcache");
+    let mut remaining = 256 * 1024 * 1024u64;
+    let mut apps = BTreeMap::new();
+    let shards = cache.join("appinfo");
+    if shards.is_dir() {
+        for id in 0..256 {
+            let path = shards.join(format!("appinfo_{id:02x}.vdf"));
+            let Ok(meta) = path.metadata() else { continue };
+            if !meta.is_file() || meta.len() > remaining { continue; }
+            remaining -= meta.len();
+            // A partial write by Steam must not hide the rest of the library.
+            if let Ok(bytes) = fs::read(path) {
+                if let Ok(part) = parse_appinfo_shard(&bytes) {
+                    apps.extend(part);
+                }
+            }
+        }
+        if !apps.is_empty() {
+            return Ok(apps);
+        }
+    }
+    let path = cache.join("appinfo.vdf");
+    if fs::metadata(&path).map_err(|error| error.to_string())?.len() > remaining {
         return Err("appinfo.vdf слишком большой".into());
     }
     parse_appinfo(&fs::read(path).map_err(|error| error.to_string())?)
@@ -612,6 +666,38 @@ pub(crate) fn cached_dlc_names(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sharded_appinfo_filters_software_and_keeps_games() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let shards = root.join("appcache/appinfo");
+        let apps = root.join("steamapps");
+        fs::create_dir_all(&shards).unwrap();
+        fs::write(shards.join("appinfo_00.vdf"), b"truncated").unwrap();
+        let keys = b"appinfo\0appid\0common\0type\0";
+        let mut data = Vec::new();
+        for (id, kind) in [(11u32, "Application"), (12, "Game"), (13, "Tool")] {
+            fs::create_dir_all(apps.join(format!("common/Test{id}"))).unwrap();
+            fs::write(apps.join(format!("appmanifest_{id}.acf")), format!(r#""AppState" {{ "appid" "{id}" "StateFlags" "4" "installdir" "Test{id}" }}"#)).unwrap();
+            data.extend([0u8; 20]);
+            data.extend([0,0,0,0,0, 2,1,0,0,0]);
+            data.extend(id.to_le_bytes());
+            data.extend([0,2,0,0,0, 1,3,0,0,0]);
+            data.extend(kind.as_bytes());
+            data.extend([0,8,8,8]);
+        }
+        let mut shard = Vec::new();
+        for field in [0x0756442au32,1,1,256,3,240,4,keys.len() as u32,data.len() as u32,0,0] {
+            shard.extend(field.to_le_bytes());
+        }
+        shard.extend([0u8;240]);
+        shard.extend(keys);
+        shard.extend(data);
+        fs::write(shards.join("appinfo_01.vdf"),shard).unwrap();
+        let result=scan_libraries(Some(root),None).unwrap();
+        assert_eq!(result.games.iter().map(|g|g.appid).collect::<Vec<_>>(),vec![12]);
+    }
 
     #[test]
     fn parses_nested_library_paths_and_escaped_backslashes() {
@@ -686,8 +772,16 @@ mod tests {
         let root = PathBuf::from(root);
         let apps = read_appinfo(&root).unwrap();
         assert!(!apps.is_empty());
+        for id in [431960, 4940750] {
+            if let Some(app) = apps.get(&id) {
+                println!("{id}: {:?}", app.pointer("/common/type"));
+            }
+        }
+        println!("Appinfo records: {}", apps.len());
         let result = scan_libraries(Some(&root), None).unwrap();
         assert!(!result.games.is_empty());
+        assert!(!result.games.iter().any(|g| matches!(g.appid, 431960 | 4940750)));
+        println!("Filtered game count: {}", result.games.len());
         assert!(result.games.iter().all(|g| Path::new(&g.game_dir).is_dir()));
         assert!(result.games.iter().any(|game| {
             read_local_cover(&root, game.appid)

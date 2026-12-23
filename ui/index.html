@@ -30,7 +30,7 @@
       <div class="titlebar-brand" data-tauri-drag-region>
         <div class="mini-mark" data-tauri-drag-region><img src="./app-icon.png" alt="" data-tauri-drag-region /></div>
         <span data-tauri-drag-region>Crocodile Gena Studio</span>
-        <span class="titlebar-version" data-tauri-drag-region>6.0.2</span>
+        <span class="titlebar-version" data-tauri-drag-region>6.1.0</span>
       </div>
       <div class="window-actions">
         <button class="window-button" id="window-minimize" aria-label="Свернуть">
@@ -130,7 +130,7 @@
         <div class="home-hero premium-panel">
           <div class="home-glow"></div>
           <div class="hero-copy">
-            <span class="hero-kicker">CROCODILE GENA STUDIO 6.0.2</span>
+            <span class="hero-kicker">CROCODILE GENA STUDIO 6.1.0</span>
             <h2>Ваша игровая<br/><span>лаборатория.</span></h2>
             <p>Единое пространство для настройки игр, управления сетевыми компонентами и будущих инструментов.</p>
           </div>
@@ -195,6 +195,10 @@
               <button type="button" class="opti-action-btn opti-btn-update hidden" id="opti-update-all-btn">
                 <svg viewBox="0 0 20 20"><path d="M16 7a7 7 0 10.4 5M16 3v4h-4"/></svg>
                 <span id="opti-update-all-label">Обновить все</span>
+              </button>
+              <button type="button" class="opti-action-btn" id="opti-steam-plugin" title="Установить или обновить Crocodile OptiScaler в Millennium">
+                <svg viewBox="0 0 20 20"><circle cx="13.5" cy="6.5" r="4.5"/><circle cx="6" cy="14" r="3"/><path d="M3 13 0 12m8 4 8-6M5 11l5-7"/></svg>
+                <span>Плагин Steam</span>
               </button>
               <button type="button" class="opti-action-btn" id="opti-library-folder">
                 <svg viewBox="0 0 20 20"><path d="M3 6h5l2 2h7v8H3z"/></svg>
@@ -321,6 +325,23 @@
                 </div>
               </section>
 
+              <section class="premium-panel opti-card hidden" id="scene-pack">
+                <div class="opti-card-head"><div>
+                  <span class="coming-label">SCENE FEED · BETA</span>
+                  <h3>Plugin → DLSS-G → MFGUnlocker</h3>
+                  <p id="scene-description"></p>
+                </div></div>
+                <div class="opti-note" id="scene-components"></div>
+                <button type="button" class="opti-action-btn" id="scene-install"></button>
+              </section>
+              <section class="premium-panel opti-card hidden" id="unity-pack">
+                <div class="opti-card-head"><div>
+                  <span class="coming-label">UNITY · FRAME GENERATION</span>
+                  <h3>UnityUpscalerBridge + MFGUnlocker + dlssg-to-xefg</h3>
+                  <p id="unity-pack-status"></p>
+                </div></div>
+                <div class="opti-note" id="unity-pack-note"></div>
+              </section>
               <section class="premium-panel opti-card" id="opti-addons-panel">
                 <div class="opti-card-head">
                   <div>
@@ -436,40 +457,22 @@
                   <div class="opti-two-col">
                     <div class="opti-field">
                       <label for="opti-fg-enabled">FG</label>
-                      <select id="opti-fg-enabled">
-                        <option value="auto">Авто</option>
-                        <option value="true">Включено</option>
-                        <option value="false">Выключено</option>
-                      </select>
+                      <select id="opti-fg-enabled"></select>
                     </div>
                     <div class="opti-field">
                       <label for="opti-fg-input">FG Input</label>
-                      <select id="opti-fg-input">
-                        <option value="auto">Авто</option>
-                        <option value="nofg">Выкл</option>
-                        <option value="dlssg">DLSS-G</option>
-                        <option value="nvngxfg">NvngxFG</option>
-                        <option value="upscaler">Upscaler</option>
-                      </select>
+                      <select id="opti-fg-input"></select>
                     </div>
                   </div>
                   <div class="opti-two-col">
                     <div class="opti-field">
                       <label for="opti-fg-output">FG Output</label>
-                      <select id="opti-fg-output">
-                        <option value="auto">Авто</option>
-                        <option value="nofg">Выкл</option>
-                        <option value="xefg">XeFG</option>
-                        <option value="dlssg">DLSS-G</option>
-                      </select>
+                      <select id="opti-fg-output"></select>
                     </div>
                     <div class="opti-field">
-                      <label for="opti-fg-nvgx">FG Nvgx</label>
-                      <select id="opti-fg-nvgx" disabled>
-                        <option value="auto">Авто</option>
-                        <option value="MFGUnlocker">MFGUnlocker</option>
-                      </select>
-                      <small id="opti-fg-nvgx-hint">Доступно после установки FG-плагинов.</small>
+                      <label for="opti-fg-nvgx">FG Nvngx</label>
+                      <select id="opti-fg-nvgx"></select>
+                      <small id="opti-fg-nvgx-hint" role="status"></small>
                     </div>
                   </div>
                 </div>
@@ -1260,7 +1263,7 @@
             <div class="sidebar-settings-actions"><button type="button" class="ghost-button" id="tray-exit-app">Выйти полностью</button></div>
           </section>
 
-          <section class="premium-panel settings-card"><span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>О программе</h2><div class="about-row"><span>Версия</span><b>6.0.2</b></div><div class="about-row"><span>Назначение</span><b>Игровые инструменты</b></div><div class="about-row"><span>Активные модули</span><b>Online Fix · Сохранения · DLC · CrocLua · Гипервизор · Кряки · Утилиты · Партнёры · OptiScaler</b></div></section>
+          <section class="premium-panel settings-card"><span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>О программе</h2><div class="about-row"><span>Версия</span><b>6.1.0</b></div><div class="about-row"><span>Назначение</span><b>Игровые инструменты</b></div><div class="about-row"><span>Активные модули</span><b>Online Fix · Сохранения · DLC · CrocLua · Гипервизор · Кряки · Утилиты · Партнёры · OptiScaler</b></div></section>
           </div>
           <div class="settings-column">
           <section class="premium-panel settings-card module-visibility-card">
@@ -1285,7 +1288,7 @@
           <section class="premium-panel settings-card update-card">
             <span class="coming-label">ПРИЛОЖЕНИЕ</span><h2>Обновления</h2>
             <p>Скачивание и установка новой версии внутри программы. После обновления приложение перезапустится; настройки, путь и ярлыки сохранятся.</p>
-            <div class="about-row"><span>Текущая версия</span><b id="update-current-version">6.0.2</b></div>
+            <div class="about-row"><span>Текущая версия</span><b id="update-current-version">6.1.0</b></div>
             <div class="update-actions">
               <button class="ghost-button" id="check-update-button">Проверить обновления</button>
               <span id="update-status">Проверка ещё не выполнялась</span>
@@ -1470,6 +1473,7 @@
   <script src="./app.js"></script>
   <script src="./local-cloud.js"></script>
   <script src="./partners.js"></script>
+  <script src="./fg-fields.js"></script>
   <script src="./optiscaler.js"></script>
   <script src="./social-hub.js"></script>
   <script src="./hypervisor.js"></script>

@@ -100,3 +100,9 @@ main button.switch:focus-visible{outline:2px solid white;outline-offset:3px}
 .divider{height:1px;background:linear-gradient(90deg,transparent,#406079 18%,#406079 82%,transparent);margin:5px 0}
 .hint{color:#a7bfd6;font-size:12px;padding:9px 12px;line-height:1.45}
 @media(prefers-reduced-motion:no-preference){html:not(.still) .switch:before{transition:transform .16s ease}}
+
+main button.fg-choice { margin-top:5px; background:rgba(38,68,93,.25); border-color:rgba(134,206,244,.14); }
+main button.fg-choice:hover,main button.fg-choice[aria-pressed=true] { color:var(--ice); background:#18334a; border-color:#417997; }
+.fg-choice .fg-value { margin-left:auto; color:var(--ice); font-weight:700; font-size:12px; }
+.fg-choice.nav::after { margin-left:3px; }
+.fg-help { padding:10px 6px; line-height:1.45; }
