@@ -1,9 +1,9 @@
 {
-    "revision":  5,
-    "sha256":  "3ebeeb9281e7cb4c0b6c146b884d53c099a02f9df887b5638ccd3d92994745ad",
+    "revision":  6,
+    "sha256":  "2f64f92158494e25750384197c12eaf9f559ffe532a23998dde38eb8458ebecb",
     "files":  {
-                  "OpenSteamTool.dll":  "2d8e4457c2dbf26f14c0a7d1c5d005da0ca5f95a7192d01950bba04fefb76ade",
-                  "dwmapi.dll":  "c26c3d581aaeeb8a7e5a29c074dcbd237f64168270c9f575911a332ccb7e17c4",
-                  "xinput1_4.dll":  "118de95c238cd218a9d0e0973389b471bb4a4f03596f5ceb10ae6696ec971252"
+                  "OpenSteamTool.dll":  "1a074d7ac0651fa4258b4f228fd09961d0d6fa5a09af1c5d4477ecb4fd630e04",
+                  "dwmapi.dll":  "17efd406da60931b8e94c00b95494a54d4898374a6bc5f57e58142f5ec57949b",
+                  "xinput1_4.dll":  "a54ecbf4aec438937df32753af2caeaa4a533a9cd62b5b1b8b953fa8ebacda0d"
               }
 }
